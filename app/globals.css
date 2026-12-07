@@ -270,6 +270,19 @@ button { cursor:pointer; }
 .job-review-fields textarea { resize:vertical; line-height:1.5; }
 .job-review-wide { grid-column:1 / -1; }
 .job-review-note { margin:9px 0 0; color:var(--muted); font-size:11px; }
+.agent-contact-results { display:grid; gap:10px; margin-top:18px; border-top:1px solid var(--line); padding-top:14px; }
+.agent-contact-card { display:grid; gap:9px; border:1px solid var(--line); border-radius:9px; padding:12px; }
+.agent-contact-heading, .agent-contact-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.agent-contact-heading > div { display:grid; gap:4px; }
+.agent-contact-heading span, .agent-contact-card p { color:var(--muted); font-size:11px; }
+.agent-contact-score { white-space:nowrap; }
+.agent-contact-card p { display:flex; flex-wrap:wrap; gap:10px; margin:0; }
+.agent-contact-verified { color:#147447; font-weight:700; }
+.agent-contact-unverified { color:#996100; font-weight:700; }
+.agent-contact-actions { justify-content:flex-start; flex-wrap:wrap; font-size:11px; }
+.agent-contact-actions a, .agent-contact-actions summary { color:#315fba; cursor:pointer; font-weight:700; }
+.agent-contact-actions details { flex-basis:100%; }
+.agent-contact-actions details p { margin-top:7px; color:var(--ink); line-height:1.5; }
 @media (max-width:620px) {
   .auth-card { padding:22px; }
   .auth-session-bar { padding-inline:12px; }

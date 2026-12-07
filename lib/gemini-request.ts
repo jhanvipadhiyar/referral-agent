@@ -19,7 +19,12 @@ async function requestInteraction(
 }
 
 export async function requestGeminiInteraction(apiKey: string, input: string, signal: AbortSignal) {
-  const models = ["gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.1-flash-lite"] as const;
+  const models = [
+    "gemini-3.5-flash-lite",
+    "gemini-4-hydrogen",
+    "gemini-3.8-flash",
+    "gemini-3.1-flash-lite",
+  ] as const;
 
   for (let index = 0; index < models.length; index += 1) {
     const model = models[index];

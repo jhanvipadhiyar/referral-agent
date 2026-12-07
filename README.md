@@ -29,7 +29,14 @@ The agent execution flow uses Supabase Auth and per-user row-level security. No 
 3. Use `.env.example` as a reference and add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the project's Connect/API settings to your existing `.env.local`. Do not overwrite that file; keep your existing `GEMINI_API_KEY`.
 4. Ensure Email/password sign-in is enabled in Supabase Auth, then restart the Next.js dev server and create an account in HAPPY Agent.
 
-The current first milestone extracts job details from LinkedIn, Naukri, or Indeed, saves the job and its execution stages to the signed-in user's account, and waits for the user to review and confirm the details. It does not discover employees, find email addresses, or send outreach yet.
+The job analysis flow extracts job details from LinkedIn, Naukri, or Indeed, saves the job and its execution stages to the signed-in user's account, and waits for the user to review and confirm the details. After confirmation, the app can search Hunter for relevant public professional contacts and verified emails (up to 10 per job). Hunter's free plan currently advertises 50 monthly credits; availability and coverage depend on the account and Hunter's data.
+
+1. Sign up for a Hunter account and create an API key from its dashboard.
+2. Add `HUNTER_API_KEY` to `.env.local` without sharing it in chat or committing it.
+3. Run `supabase/migrations/20261207010000_referral_outreach.sql` in the Supabase SQL Editor.
+4. Restart the app. In **Jobs → Run Agent**, analyze a listing, review the extracted details, and click **Confirm details & find contacts**.
+
+Contacts are ranked from their listed role, department, seniority, LinkedIn profile presence, and Hunter's email confidence. Only Hunter records marked `valid` should be considered eligible for email outreach. The current milestone prepares a LinkedIn message and opens the person's profile for user-assisted outreach; it does not automate LinkedIn actions. Gmail OAuth sending and replies are not connected yet, so the app does not send emails.
 
 ## LinkedIn link-only job analysis
 

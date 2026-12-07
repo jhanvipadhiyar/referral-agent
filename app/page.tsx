@@ -41,6 +41,20 @@ type JobAnalysis = {
   summary: string;
 };
 
+type AgentContact = {
+  id: string;
+  full_name: string;
+  email: string;
+  job_title: string | null;
+  department: string | null;
+  seniority: string | null;
+  linkedin_url: string | null;
+  email_status: string;
+  email_confidence: number;
+  relevance_score: number;
+  provider: string;
+};
+
 type PendingLinkedInJobRequest = {
   requestId: string;
   timeoutId: number;
@@ -316,6 +330,24 @@ function isJobAnalysis(value: unknown): value is JobAnalysis {
     Array.isArray(record.requiredSkills) &&
     record.requiredSkills.every((skill) => typeof skill === "string") &&
     typeof record.summary === "string"
+  );
+}
+
+function isAgentContact(value: unknown): value is AgentContact {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.id === "string" &&
+    typeof record.full_name === "string" &&
+    typeof record.email === "string" &&
+    (record.job_title === null || typeof record.job_title === "string") &&
+    (record.department === null || typeof record.department === "string") &&
+    (record.seniority === null || typeof record.seniority === "string") &&
+    (record.linkedin_url === null || typeof record.linkedin_url === "string") &&
+    typeof record.email_status === "string" &&
+    typeof record.email_confidence === "number" &&
+    typeof record.relevance_score === "number" &&
+    typeof record.provider === "string"
   );
 }
 
@@ -894,6 +926,8 @@ function Dashboard({ userId }: { userId: string }) {
   const [externalAgentPending, setExternalAgentPending] = useState(false);
   const [externalJobAnalysis, setExternalJobAnalysis] = useState<JobAnalysis | null>(null);
   const [externalExecutionId, setExternalExecutionId] = useState<string | null>(null);
+  const [externalJobReviewConfirmed, setExternalJobReviewConfirmed] = useState(false);
+  const [externalContacts, setExternalContacts] = useState<AgentContact[]>([]);
   const [storedAgentRuns, setStoredAgentRuns] = useState<StoredAgentRun[]>([]);
   const [agentRunsRefreshKey, setAgentRunsRefreshKey] = useState(0);
   const [agentRunsLoading, setAgentRunsLoading] = useState(true);
@@ -1341,6 +1375,8 @@ function Dashboard({ userId }: { userId: string }) {
     setExternalAgentStatus("Reading the job posting and asking Gemini to analyze it...");
     setExternalJobAnalysis(null);
     setExternalExecutionId(null);
+    setExternalJobReviewConfirmed(false);
+    setExternalContacts([]);
     setExternalAgentPending(true);
 
     try {
@@ -1398,6 +1434,8 @@ function Dashboard({ userId }: { userId: string }) {
     setExternalAgentStatus("Reading this job from your signed-in LinkedIn browser...");
     setExternalJobAnalysis(null);
     setExternalExecutionId(null);
+    setExternalJobReviewConfirmed(false);
+    setExternalContacts([]);
     setExternalAgentPending(true);
 
     try {
@@ -1434,21 +1472,46 @@ function Dashboard({ userId }: { userId: string }) {
     setExternalAgentError("");
     setExternalAgentPending(true);
     try {
-      const response = await fetch(`/api/agent/runs/${encodeURIComponent(externalExecutionId)}/review`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(externalJobAnalysis),
+      if (!externalJobReviewConfirmed) {
+        setExternalAgentStatus("Saving confirmed job details…");
+        const reviewResponse = await fetch(`/api/agent/runs/${encodeURIComponent(externalExecutionId)}/review`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(externalJobAnalysis),
+        });
+        const reviewPayload: unknown = await reviewResponse.json();
+        if (typeof reviewPayload !== "object" || reviewPayload === null || Array.isArray(reviewPayload)) {
+          throw new Error("The agent returned an invalid review response.");
+        }
+        const reviewResult = reviewPayload as Record<string, unknown>;
+        if (!reviewResponse.ok) {
+          throw new Error(typeof reviewResult.error === "string" ? reviewResult.error : "Job details could not be saved.");
+        }
+        setExternalJobReviewConfirmed(true);
+      }
+
+      setExternalAgentStatus("Job details confirmed. Finding relevant employees and verified work emails…");
+      const contactsResponse = await fetch(`/api/agent/runs/${encodeURIComponent(externalExecutionId)}/contacts`, {
+        method: "POST",
       });
-      const payload: unknown = await response.json();
-      if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
-        throw new Error("The agent returned an invalid review response.");
+      const contactsPayload: unknown = await contactsResponse.json();
+      if (typeof contactsPayload !== "object" || contactsPayload === null || Array.isArray(contactsPayload)) {
+        throw new Error("The contact discovery service returned an invalid response.");
       }
-      const result = payload as Record<string, unknown>;
-      if (!response.ok) {
-        throw new Error(typeof result.error === "string" ? result.error : "Job details could not be saved.");
+      const contactsResult = contactsPayload as Record<string, unknown>;
+      if (!contactsResponse.ok) {
+        throw new Error(typeof contactsResult.error === "string" ? contactsResult.error : "Contact discovery failed.");
       }
-      setExternalAgentStatus("Job details confirmed and saved. Contact discovery and outreach are not enabled in this milestone.");
-      setExternalExecutionId(null);
+      if (!Array.isArray(contactsResult.contacts) || !contactsResult.contacts.every(isAgentContact)) {
+        throw new Error("The contact discovery service returned invalid contact data.");
+      }
+
+      setExternalContacts(contactsResult.contacts);
+      setExternalAgentStatus(
+        typeof contactsResult.message === "string"
+          ? contactsResult.message
+          : `Found ${contactsResult.contacts.length} contacts. Review the shortlist before outreach.`,
+      );
       setAgentRunsRefreshKey((current) => current + 1);
     } catch (error) {
       setExternalAgentError(error instanceof Error ? error.message : "Unable to confirm the job details.");
@@ -2648,6 +2711,8 @@ function Dashboard({ userId }: { userId: string }) {
                           setExternalAgentStatus("");
                           setExternalJobAnalysis(null);
                           setExternalExecutionId(null);
+                          setExternalJobReviewConfirmed(false);
+                          setExternalContacts([]);
                         }}
                         disabled={externalAgentPending}
                       >
@@ -2679,6 +2744,8 @@ function Dashboard({ userId }: { userId: string }) {
                           setExternalJobAnalysis(null);
                           setExternalAgentStatus("");
                           setExternalExecutionId(null);
+                          setExternalJobReviewConfirmed(false);
+                          setExternalContacts([]);
                         }}
                         placeholder={`https://www.${selectedPlatform.toLowerCase()}.com/...`}
                       />
@@ -2699,6 +2766,9 @@ function Dashboard({ userId }: { userId: string }) {
                         setExternalAgentError("");
                         setExternalJobAnalysis(null);
                         setExternalAgentStatus("");
+                        setExternalExecutionId(null);
+                        setExternalJobReviewConfirmed(false);
+                        setExternalContacts([]);
                       }}
                       placeholder="Paste the job description here if the link does not show the posting."
                     />
@@ -2707,12 +2777,16 @@ function Dashboard({ userId }: { userId: string }) {
                       <div className="external-agent-status" role="status">
                         <span className="agent-status-dot" />
                         <div>
-                          <strong>{externalAgentPending ? "Gemini is analyzing the posting" : "Gemini analysis complete"}</strong>
+                          <strong>
+                            {externalAgentPending
+                              ? externalJobReviewConfirmed ? "Discovering contacts" : "Gemini is analyzing the posting"
+                              : externalContacts.length ? "Contact discovery complete" : externalJobReviewConfirmed ? "Job details confirmed" : "Gemini analysis complete"}
+                          </strong>
                           <span>{externalAgentStatus}</span>
                           <div className="external-agent-progress">
                             <span className="complete">URL validated</span>
                             <span className={externalJobAnalysis ? "complete" : ""}>Job details analyzed</span>
-                            <span>Application service not connected</span>
+                            <span className={externalContacts.length ? "complete" : ""}>Contacts shortlisted</span>
                           </div>
                         </div>
                       </div>
@@ -2790,12 +2864,62 @@ function Dashboard({ userId }: { userId: string }) {
                         <button
                           type="button"
                           className="add-button"
-                          disabled={externalAgentPending || !externalExecutionId || storedAgentRuns.some((run) => run.id === externalExecutionId && run.status === "reviewed")}
+                          disabled={externalAgentPending || !externalExecutionId || externalContacts.length > 0}
                           onClick={confirmExternalJobDetails}
                         >
-                          {externalAgentPending ? "Saving review…" : "Confirm job details"}
+                          {externalAgentPending
+                            ? externalJobReviewConfirmed ? "Finding contacts…" : "Saving review…"
+                            : externalContacts.length
+                              ? "Contacts discovered"
+                              : externalJobReviewConfirmed
+                                ? "Retry contact discovery"
+                                : "Confirm details & find contacts"}
                         </button>
-                        <p className="job-review-note">This confirms the extracted job data only. It does not discover contacts or send messages.</p>
+                        <p className="job-review-note">Confirming saves the job and searches Hunter’s database for relevant employees. No email or LinkedIn message is sent without your approval.</p>
+                        {externalContacts.length > 0 && (
+                          <section className="agent-contact-results" aria-label="Discovered contacts">
+                            <div className="jobs-subsection-heading">
+                              <div>
+                                <h3>Relevant employees</h3>
+                                <p>Ranked by role fit. Email confidence and verification are supplied by Hunter.</p>
+                              </div>
+                            </div>
+                            {externalContacts.map((contact) => {
+                              const firstName = contact.full_name.split(/\s+/)[0] || "there";
+                              const message = `Hi ${firstName}, I’m interested in the ${externalJobAnalysis.title} role at ${externalJobAnalysis.company}. Given your experience${contact.job_title ? ` as ${contact.job_title}` : ""}, would you be open to sharing advice or referring me? Thank you!`;
+                              return (
+                                <article className="agent-contact-card" key={contact.id}>
+                                  <div className="agent-contact-heading">
+                                    <div>
+                                      <strong>{contact.full_name}</strong>
+                                      <span>{[contact.job_title, contact.department, contact.seniority].filter(Boolean).join(" · ") || "Current employee"}</span>
+                                    </div>
+                                    <span className="agent-contact-score">Relevance {contact.relevance_score}/100</span>
+                                  </div>
+                                  <p>
+                                    {contact.email}
+                                    <span className={contact.email_status === "valid" ? "agent-contact-verified" : "agent-contact-unverified"}>
+                                      {contact.email_status === "valid" ? "Verified" : `Email ${contact.email_status}`}
+                                    </span>
+                                    <span>Confidence {contact.email_confidence}%</span>
+                                  </p>
+                                  <div className="agent-contact-actions">
+                                    {contact.linkedin_url && (
+                                      <a href={contact.linkedin_url} target="_blank" rel="noreferrer">
+                                        Open LinkedIn profile
+                                      </a>
+                                    )}
+                                    <details>
+                                      <summary>Preview LinkedIn message</summary>
+                                      <p>{message}</p>
+                                    </details>
+                                  </div>
+                                </article>
+                              );
+                            })}
+                            <p className="job-review-note">Email sending is unavailable until Gmail OAuth is connected. LinkedIn messages must be sent by you from LinkedIn; this app will not automate LinkedIn actions.</p>
+                          </section>
+                        )}
                       </section>
                     )}
                     <section className="agent-history" aria-labelledby="agent-history-heading">
