@@ -20,6 +20,28 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Supabase setup for agent runs
+
+The agent execution flow uses Supabase Auth and per-user row-level security. No service-role key is used by the app.
+
+1. Create a Supabase project on the free tier.
+2. In the Supabase SQL Editor, run `supabase/migrations/20261207000000_agent_execution.sql`.
+3. Use `.env.example` as a reference and add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the project's Connect/API settings to your existing `.env.local`. Do not overwrite that file; keep your existing `GEMINI_API_KEY`.
+4. Ensure Email/password sign-in is enabled in Supabase Auth, then restart the Next.js dev server and create an account in HAPPY Agent.
+
+The current first milestone extracts job details from LinkedIn, Naukri, or Indeed, saves the job and its execution stages to the signed-in user's account, and waits for the user to review and confirm the details. It does not discover employees, find email addresses, or send outreach yet.
+
+## LinkedIn link-only job analysis
+
+LinkedIn link-only analysis uses a local Chrome extension to read the visible job description in the same browser profile where you are signed in. The extension does not read or store cookies or passwords. It sends the job text to HAPPY Agent, which submits it to the configured Gemini API and saves the analysis to your Supabase account.
+
+1. In Chrome, open `chrome://extensions` and enable Developer mode.
+2. Select **Load unpacked** and choose the repository's `browser-extension` folder.
+3. Keep Chrome signed in to LinkedIn and open HAPPY Agent at `http://localhost:3000` in the same Chrome profile. Refresh HAPPY Agent after loading the extension.
+4. In **Jobs → Run Agent**, paste a LinkedIn job URL and leave the description field empty. Click **Run Agent**.
+
+The extension opens the LinkedIn job in a background tab and reads its visible job details. It does not bypass login prompts, CAPTCHAs, or other access restrictions. If LinkedIn does not expose the description, open the posting and paste its description into HAPPY Agent.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

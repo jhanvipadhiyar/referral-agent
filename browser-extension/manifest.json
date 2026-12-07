@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "HAPPY Agent LinkedIn Job Reader",
+  "version": "1.0.0",
+  "description": "Passes visible LinkedIn job details to HAPPY Agent when you start a run.",
+  "permissions": ["tabs"],
+  "host_permissions": [
+    "https://*.linkedin.com/jobs/*",
+    "http://localhost:3000/*"
+  ],
+  "background": {
+    "service_worker": "service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*.linkedin.com/jobs/*"],
+      "js": ["linkedin-content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://localhost:3000/*"],
+      "js": ["app-bridge.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

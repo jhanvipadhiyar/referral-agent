@@ -1,3 +1,6 @@
+import { getGeminiErrorMessage } from "@/lib/gemini-error";
+import { requestGeminiInteraction } from "@/lib/gemini-request";
+
 type GeminiTextPart = {
   type?: string;
   text?: string;
@@ -34,28 +37,14 @@ export async function POST() {
   const timeout = setTimeout(() => controller.abort(), 20000);
 
   try {
-    const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey,
-      },
-      body: JSON.stringify({
-        model: "gemini-4-hydrogen",
-        input: "Reply with exactly: Gemini connection successful.",
-        store: false,
-      }),
-      cache: "no-store",
-      signal: controller.signal,
-    });
+    const response = await requestGeminiInteraction(
+      apiKey,
+      "Reply with exactly: Gemini connection successful.",
+      controller.signal,
+    );
 
     if (!response.ok) {
-      const error =
-        response.status === 401 || response.status === 403
-          ? "Gemini rejected the API key. Check that the key is valid and Gemini API access is enabled."
-          : response.status === 429
-            ? "Gemini free-tier quota or rate limit was reached. Try again later or check your AI Studio limits."
-            : "Gemini could not complete the connection check. Try again later.";
+      const error = await getGeminiErrorMessage(response, "Gemini connection check");
       return Response.json({ error }, { status: response.status === 429 ? 429 : 502 });
     }
 
