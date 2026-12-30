@@ -1,13 +1,24 @@
 {
   "manifest_version": 3,
-  "name": "HAPPY Agent LinkedIn Job Reader",
-  "version": "1.0.0",
-  "description": "Passes visible LinkedIn job details to HAPPY Agent when you start a run.",
-  "permissions": ["tabs"],
+  "name": "HAPPY Agent Job & Lead Capture",
+  "version": "2.0.0",
+  "description": "Reads visible LinkedIn jobs, company/post leads, Indeed, Naukri, and Upwork pages and sends them to your HAPPY Agent workspace.",
+  "permissions": ["tabs", "activeTab", "scripting", "storage"],
   "host_permissions": [
-    "https://*.linkedin.com/jobs/*",
+    "https://*.linkedin.com/*",
+    "https://*.indeed.com/*",
+    "https://*.naukri.com/*",
+    "https://*.upwork.com/*",
     "http://localhost:3000/*"
   ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*"
+  ],
+  "action": {
+    "default_title": "Capture to HAPPY Agent",
+    "default_popup": "popup.html"
+  },
   "background": {
     "service_worker": "service-worker.js"
   },

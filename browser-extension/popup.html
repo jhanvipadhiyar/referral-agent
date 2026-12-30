@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>HAPPY Agent Capture</title>
+    <style>
+      body { font-family: Arial, sans-serif; width: 280px; margin: 0; padding: 14px; background: #f6f7f3; color: #1a1d18; }
+      h1 { font-size: 14px; margin: 0 0 6px; }
+      p { font-size: 11px; color: #687061; margin: 0 0 12px; line-height: 1.45; }
+      label { display: block; font-size: 11px; font-weight: 700; margin-bottom: 5px; }
+      input { width: 100%; box-sizing: border-box; height: 34px; border: 1px solid #d7dcd1; border-radius: 7px; padding: 0 9px; margin-bottom: 10px; font-size: 12px; }
+      button { width: 100%; height: 36px; border: 0; border-radius: 8px; background: #20261d; color: #fff; font-weight: 700; font-size: 12px; cursor: pointer; }
+      button:hover { background: #30392c; }
+      .secondary { margin-top: 6px; background: #fff; color: #20261d; border: 1px solid #d7dcd1; }
+      #status { margin-top: 9px; font-size: 11px; color: #4a6337; min-height: 15px; }
+    </style>
+  </head>
+  <body>
+    <h1>HAPPY Agent Capture</h1>
+    <p>Send the current job listing, LinkedIn post/company page, Upwork project, or RFP to your workspace.</p>
+    <label for="appOrigin">App Origin URL</label>
+    <input id="appOrigin" type="url" placeholder="http://localhost:3000" />
+    <button id="captureBtn" type="button">Capture Current Tab</button>
+    <button id="saveOriginBtn" class="secondary" type="button">Save Origin</button>
+    <div id="status" role="status"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>
