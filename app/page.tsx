@@ -13,6 +13,8 @@ import {
   ChevronDown,
   CircleHelp,
   Clock3,
+  FileText,
+  FolderSearch,
   LayoutDashboard,
   Mail,
   MapPin,
@@ -22,13 +24,15 @@ import {
   Send,
   Settings,
   Sparkles,
+  TrendingUp,
+  Upload,
   Users,
   UserRound,
   X,
 } from "lucide-react";
 
-type JobPlatform = "LinkedIn" | "Naukri" | "Indeed";
-type JobSource = JobPlatform | "Himalayas";
+type JobPlatform = "LinkedIn" | "Naukri" | "Indeed" | "Himalayas";
+type JobSource = JobPlatform;
 
 type JobAnalysis = {
   title: string | null;
@@ -53,6 +57,16 @@ type AgentContact = {
   email_confidence: number;
   relevance_score: number;
   provider: string;
+};
+
+type OutreachTemplateContext = {
+  executionId: string;
+  contact: AgentContact;
+  job: {
+    title: string;
+    company: string;
+    location: string;
+  };
 };
 
 type PendingLinkedInJobRequest = {
@@ -113,6 +127,7 @@ type Job = {
 type ActivityRunBy = "Referral" | "Agent";
 type ActivityRunType = "Auto" | "Manual";
 type ActivityStatus = "Completed" | "Pending";
+type AgentProgressStatus = "pending" | "in_progress" | "completed" | "failed";
 
 type JobActivity = {
   id: number;
@@ -133,6 +148,7 @@ type JobActivity = {
 
 type ActivityTab = "All Activity" | "Upcoming Follow-Ups" | "Responses" | "Reminder Alerts";
 type ConfigureTab = "Auto Reply" | "Message Templates" | "Connected Accounts" | "Auto Run";
+type AgentWorkflowStep = { key: string; label: string; status: AgentProgressStatus };
 type TemplateMode = "Template 1" | "Write Your Own";
 type OutreachMode = "Auto" | "Manual";
 
@@ -248,8 +264,15 @@ function templateAsText(markup: string) {
     .trim();
 }
 
-function fillTemplate(template: string, job: Job, profile: UserProfile) {
-  const firstName = profile.fullName.trim().split(/\s+/)[0] || "there";
+function fillTemplate(
+  template: string,
+  job: Pick<Job, "title" | "company" | "location">,
+  profile: UserProfile,
+  recipientName?: string,
+) {
+  const firstName = recipientName?.trim().split(/\s+/)[0]
+    || profile.fullName.trim().split(/\s+/)[0]
+    || "there";
   return template.replace(/\{\{\s*(job_title|company|location|first_name|name)\s*\}\}/gi, (_match, field: string) => {
     const values: Record<string, string> = {
       job_title: job.title,
@@ -295,10 +318,41 @@ function RichTextEditor({ value, onChange }: { value: string; onChange: (value: 
   );
 }
 
+function AgentWorkflowSteps({ steps }: { steps: AgentWorkflowStep[] }) {
+  return (
+    <ol className="agent-workflow-progress" aria-label="Agent workflow progress">
+      {steps.map((step) => (
+        <li className={`agent-workflow-step state-${step.status}`} key={step.key}>
+          <span className="agent-step-indicator" aria-hidden="true">
+            {step.status === "completed"
+              ? <Check size={14} />
+              : step.status === "failed"
+                ? <X size={12} />
+                : step.status === "in_progress"
+                  ? <span className="agent-step-spinner" />
+                  : <span className="agent-step-pending-dot" />}
+          </span>
+          <strong>{step.label}</strong>
+          <span className="agent-step-status">
+            {step.status === "in_progress"
+              ? "In Progress"
+              : step.status === "completed"
+                ? "Completed"
+                : step.status === "failed"
+                  ? "Failed"
+                  : "Pending"}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 const jobPlatformDomains: Record<JobPlatform, string> = {
   LinkedIn: "linkedin.com",
   Naukri: "naukri.com",
   Indeed: "indeed.com",
+  Himalayas: "himalayas.app",
 };
 
 function isJobPlatformUrl(rawUrl: string, platform: JobPlatform) {
@@ -306,10 +360,13 @@ function isJobPlatformUrl(rawUrl: string, platform: JobPlatform) {
     const url = new URL(rawUrl);
     const domain = jobPlatformDomains[platform];
     const path = url.pathname.toLowerCase();
+    const validPath = platform === "LinkedIn" || platform === "Himalayas"
+      ? path.includes("/jobs/")
+      : path.includes("job");
     return (
       url.protocol === "https:" &&
       (url.hostname === domain || url.hostname.endsWith(`.${domain}`)) &&
-      (platform === "LinkedIn" ? path.includes("/jobs/") : path.includes("job"))
+      validPath
     );
   } catch {
     return false;
@@ -351,6 +408,35 @@ function isAgentContact(value: unknown): value is AgentContact {
   );
 }
 
+function buildPlatformSearchLinks(query: string, location: string) {
+  const cleanQuery = query.trim() || "Software Engineer";
+  const cleanLocation = location.trim();
+  const naukriSlug = cleanQuery
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  const isIndia = /india|bengaluru|bangalore|mumbai|delhi|hyderabad|pune|chennai|noida|gurgaon/i.test(cleanLocation);
+  const indeedHost = isIndia ? "https://in.indeed.com" : "https://www.indeed.com";
+
+  const linkedInUrl = new URL("https://www.linkedin.com/jobs/search/");
+  linkedInUrl.searchParams.set("keywords", cleanQuery);
+  if (cleanLocation) linkedInUrl.searchParams.set("location", cleanLocation);
+
+  const naukriUrl = new URL(`https://www.naukri.com/${naukriSlug || "jobs"}-jobs`);
+  naukriUrl.searchParams.set("k", cleanQuery);
+  if (cleanLocation) naukriUrl.searchParams.set("l", cleanLocation);
+
+  const indeedUrl = new URL(`${indeedHost}/jobs`);
+  indeedUrl.searchParams.set("q", cleanQuery);
+  if (cleanLocation) indeedUrl.searchParams.set("l", cleanLocation);
+
+  return [
+    { platform: "LinkedIn" as const, url: linkedInUrl.toString() },
+    { platform: "Naukri" as const, url: naukriUrl.toString() },
+    { platform: "Indeed" as const, url: indeedUrl.toString() },
+  ];
+}
+
 function isMarketplaceJob(value: unknown): value is Job {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;
@@ -370,7 +456,10 @@ function isMarketplaceJob(value: unknown): value is Job {
     typeof record.sourceUrl === "string" &&
     (record.logoUrl === undefined || typeof record.logoUrl === "string") &&
     typeof record.postedAt === "string" &&
-    record.platform === "Himalayas" &&
+    (record.platform === "Himalayas" ||
+      record.platform === "LinkedIn" ||
+      record.platform === "Indeed" ||
+      record.platform === "Naukri") &&
     typeof record.score === "number" &&
     typeof record.status === "string" &&
     typeof record.logo === "string"
@@ -395,7 +484,7 @@ function isStoredAgentRun(value: unknown): value is StoredAgentRun {
   return (
     typeof record.id === "string" &&
     typeof record.submitted_url === "string" &&
-    (record.source_platform === "LinkedIn" || record.source_platform === "Naukri" || record.source_platform === "Indeed") &&
+    (record.source_platform === "LinkedIn" || record.source_platform === "Naukri" || record.source_platform === "Indeed" || record.source_platform === "Himalayas") &&
     typeof record.status === "string" &&
     typeof record.started_at === "string" &&
     (record.completed_at === null || typeof record.completed_at === "string") &&
@@ -412,6 +501,18 @@ function isStoredAgentRun(value: unknown): value is StoredAgentRun {
       ((stage as Record<string, unknown>).completed_at === null || typeof (stage as Record<string, unknown>).completed_at === "string") &&
       ((stage as Record<string, unknown>).error_message === null || typeof (stage as Record<string, unknown>).error_message === "string"),
     )
+  );
+}
+
+function isStoredAgentStage(value: unknown): value is StoredAgentRun["stages"][number] {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const stage = value as Record<string, unknown>;
+  return (
+    typeof stage.stage_key === "string" &&
+    typeof stage.status === "string" &&
+    typeof stage.started_at === "string" &&
+    (stage.completed_at === null || typeof stage.completed_at === "string") &&
+    (stage.error_message === null || typeof stage.error_message === "string")
   );
 }
 
@@ -448,22 +549,66 @@ const storageReadError = "__happpy_profile_storage_error__";
 
 const initialProfile: UserProfile = {
   resumeLink: "",
-  fullName: "Alex Morgan",
+  fullName: "",
   linkedinProfile: "",
   phoneNumber: "",
-  currentRole: "Product Designer",
+  currentRole: "",
   experienceYears: "",
   experienceMonths: "",
   noticePeriod: "",
   currentCtc: "",
   expectedCtc: "",
-  preferredLocations: ["Bengaluru, India", "Remote"],
+  preferredLocations: [],
   openTo: "Both",
   skills: [],
-  jobTitles: "Senior Product Designer, Lead UX Designer",
+  jobTitles: "",
   companyTypes: [],
   anyCompanyType: true,
 };
+
+function deriveNameFromEmail(email: string) {
+  const local = email.split("@")[0]?.trim() ?? "";
+  if (!local) return "Your Profile";
+  return local
+    .replace(/[._-]+/g, " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase())
+    .trim();
+}
+
+function buildDefaultProfile(userEmail: string): UserProfile {
+  return {
+    ...initialProfile,
+    fullName: deriveNameFromEmail(userEmail),
+  };
+}
+
+type SalesProject = {
+  id: string;
+  title: string;
+  company: string;
+  category: string;
+  engagementType: string;
+  location: string;
+  compensation: string;
+  description: string;
+  skills: string[];
+  sourceUrl: string;
+  sourcePlatform: "Himalayas" | "Remotive" | "Custom";
+  postedAt: string;
+  pitchAngle: string;
+  relevanceScore: number;
+};
+
+type SalesLeadStage = "New Lead" | "Contacted" | "Proposal Sent" | "Won" | "Archived";
+
+type SavedSalesLead = SalesProject & {
+  stage: SalesLeadStage;
+  notes: string;
+  contactEmail: string;
+  savedAt: string;
+};
+
+const salesPipelineStorageKeyForUser = (userId: string) => `happpy-sales-pipeline:${userId}`;
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -878,7 +1023,7 @@ const initialActivities: JobActivity[] = [
   { id: 5, jobTitle: "Product Design Manager", company: "Atlassian", logo: "A", runBy: "Agent", runType: "Auto", status: "Pending", reachedOut: false, lastActivityDate: "2026-11-30", referralStatus: "Not applicable", upcomingFollowUp: false, hasResponse: false, responseSentiment: null, reminder: true },
 ];
 
-function Dashboard({ userId }: { userId: string }) {
+function Dashboard({ userId, userEmail }: { userId: string; userEmail: string }) {
   const [marketplaceJobs, setMarketplaceJobs] = useState<Job[]>([]);
   const [userAddedJobs, setUserAddedJobs] = useState<Job[]>([]);
   const [jobMarketplaceLoading, setJobMarketplaceLoading] = useState(true);
@@ -892,6 +1037,8 @@ function Dashboard({ userId }: { userId: string }) {
   const [configureSettings, setConfigureSettings] = useState(defaultConfigureSettings);
   const [configureTab, setConfigureTab] = useState<ConfigureTab>("Auto Reply");
   const [templateChannel, setTemplateChannel] = useState<"Gmail" | "LinkedIn">("Gmail");
+  const [outreachTemplateContext, setOutreachTemplateContext] = useState<OutreachTemplateContext | null>(null);
+  const [outreachTemplateMessage, setOutreachTemplateMessage] = useState("");
   const [templateView, setTemplateView] = useState<"Rich Text" | "View HTML">("Rich Text");
   const [configureMessage, setConfigureMessage] = useState("");
   const [configureError, setConfigureError] = useState("");
@@ -903,6 +1050,31 @@ function Dashboard({ userId }: { userId: string }) {
   const [draft, setDraft] = useState("");
   const [profileMessage, setProfileMessage] = useState("");
   const [profileError, setProfileError] = useState("");
+  const [resumeUploadPending, setResumeUploadPending] = useState(false);
+  const [resumeUploadMessage, setResumeUploadMessage] = useState("");
+  const [resumeUploadError, setResumeUploadError] = useState("");
+  const [uploadedResumeName, setUploadedResumeName] = useState("");
+  const [salesQuery, setSalesQuery] = useState("");
+  const [salesCategory, setSalesCategory] = useState("All");
+  const [salesEngagementType, setSalesEngagementType] = useState("All");
+  const [salesRegion, setSalesRegion] = useState("");
+  const [salesProjects, setSalesProjects] = useState<SalesProject[]>([]);
+  const [salesSearchLoading, setSalesSearchLoading] = useState(false);
+  const [salesSearchError, setSalesSearchError] = useState("");
+  const [salesSearchMessage, setSalesSearchMessage] = useState("");
+  const [salesPipeline, setSalesPipeline] = useState<SavedSalesLead[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(salesPipelineStorageKeyForUser(userId));
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? (parsed as SavedSalesLead[]) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [salesShowCustomForm, setSalesShowCustomForm] = useState(false);
+  const [salesSelectedLeadId, setSalesSelectedLeadId] = useState<string | null>(null);
+  const [salesPitchFeedback, setSalesPitchFeedback] = useState("");
   const [dailyRuns] = useState(4);
   const [agentUrl, setAgentUrl] = useState("");
   const [agentError, setAgentError] = useState("");
@@ -924,10 +1096,15 @@ function Dashboard({ userId }: { userId: string }) {
   const [externalAgentError, setExternalAgentError] = useState("");
   const [externalAgentStatus, setExternalAgentStatus] = useState("");
   const [externalAgentPending, setExternalAgentPending] = useState(false);
+  const [externalProgressStages, setExternalProgressStages] = useState<Record<string, string>>({});
+  const [externalProgressError, setExternalProgressError] = useState("");
+  const [outreachHandoffPrepared, setOutreachHandoffPrepared] = useState(false);
   const [externalJobAnalysis, setExternalJobAnalysis] = useState<JobAnalysis | null>(null);
   const [externalExecutionId, setExternalExecutionId] = useState<string | null>(null);
   const [externalJobReviewConfirmed, setExternalJobReviewConfirmed] = useState(false);
   const [externalContacts, setExternalContacts] = useState<AgentContact[]>([]);
+  const [externalReviewActionMessage, setExternalReviewActionMessage] = useState("");
+  const [externalReviewActionError, setExternalReviewActionError] = useState("");
   const [storedAgentRuns, setStoredAgentRuns] = useState<StoredAgentRun[]>([]);
   const [agentRunsRefreshKey, setAgentRunsRefreshKey] = useState(0);
   const [agentRunsLoading, setAgentRunsLoading] = useState(true);
@@ -1047,7 +1224,7 @@ function Dashboard({ userId }: { userId: string }) {
     () => null,
   );
   const savedProfile = parseProfileSnapshot(profileSnapshot);
-  const profile = savedProfile ?? initialProfile;
+  const profile = savedProfile ?? buildDefaultProfile(userEmail);
   const profileLoadError =
     profileSnapshot === storageReadError ||
     (profileSnapshot !== null && profileSnapshot !== "" && !savedProfile);
@@ -1153,7 +1330,29 @@ function Dashboard({ userId }: { userId: string }) {
         if (!Array.isArray(result.runs) || !result.runs.every(isStoredAgentRun)) {
           throw new Error("Agent history returned invalid execution records.");
         }
-        if (!cancelled) setStoredAgentRuns(result.runs);
+        if (!cancelled) {
+          const seenJobUrls = new Set<string>();
+          const uniqueRuns = result.runs.filter((run) => {
+            try {
+              const normalizedUrl = new URL(run.submitted_url);
+              normalizedUrl.hash = "";
+              normalizedUrl.pathname = normalizedUrl.pathname.replace(/\/+$/, "") || "/";
+              for (const key of Array.from(normalizedUrl.searchParams.keys())) {
+                if (/^utm_/i.test(key) || /^(trk|ref|referrer|lipi|trackingid)$/i.test(key)) {
+                  normalizedUrl.searchParams.delete(key);
+                }
+              }
+              normalizedUrl.searchParams.sort();
+              const key = normalizedUrl.toString();
+              if (seenJobUrls.has(key)) return false;
+              seenJobUrls.add(key);
+              return true;
+            } catch {
+              return true;
+            }
+          });
+          setStoredAgentRuns(uniqueRuns);
+        }
       } catch (error) {
         if (!cancelled) {
           setStoredAgentRuns([]);
@@ -1361,6 +1560,61 @@ function Dashboard({ userId }: { userId: string }) {
     await startExternalAgent(url, "LinkedIn", "");
   };
 
+  const applyExternalProgressPayload = (payload: unknown, executionId?: string) => {
+    if (typeof payload !== "object" || payload === null || Array.isArray(payload)) {
+      setExternalProgressError("Live agent progress returned an invalid response.");
+      return;
+    }
+    const result = payload as Record<string, unknown>;
+    if (!Array.isArray(result.stages)) {
+      setExternalProgressError("Live agent progress did not include execution stages.");
+      return;
+    }
+    const updates: Record<string, string> = {};
+    for (const stage of result.stages) {
+      if (
+        typeof stage === "object" &&
+        stage !== null &&
+        !Array.isArray(stage) &&
+        typeof (stage as Record<string, unknown>).stage_key === "string" &&
+        typeof (stage as Record<string, unknown>).status === "string"
+      ) {
+        updates[(stage as Record<string, string>).stage_key] = (stage as Record<string, string>).status;
+      }
+    }
+    setExternalProgressStages((current) => ({ ...current, ...updates }));
+    const runStages = result.stages.filter(isStoredAgentStage);
+    if (executionId && runStages.length === result.stages.length) {
+      setStoredAgentRuns((current) => current.map((run) => (
+        run.id === executionId ? { ...run, stages: runStages } : run
+      )));
+    }
+    setExternalProgressError("");
+  };
+
+  const refreshExternalProgress = async (executionId: string) => {
+    try {
+      const response = await fetch(`/api/agent/runs/${encodeURIComponent(executionId)}/contacts`, {
+        cache: "no-store",
+      });
+      const payload: unknown = await response.json();
+      if (!response.ok) {
+        const result = typeof payload === "object" && payload !== null && !Array.isArray(payload)
+          ? payload as Record<string, unknown>
+          : {};
+        setExternalProgressError(
+          typeof result.error === "string" ? result.error : "Live agent progress is temporarily unavailable.",
+        );
+        return;
+      }
+      applyExternalProgressPayload(payload, executionId);
+    } catch (error) {
+      setExternalProgressError(
+        error instanceof Error ? `Live agent progress is temporarily unavailable: ${error.message}` : "Live agent progress is temporarily unavailable.",
+      );
+    }
+  };
+
   const analyzeExternalJob = async (url: string, platform: JobPlatform, description: string) => {
     if (!isJobPlatformUrl(url, platform)) {
       setExternalAgentError(`Enter a valid ${platform} job URL.`);
@@ -1372,13 +1626,20 @@ function Dashboard({ userId }: { userId: string }) {
     setExternalJobUrl(url);
     setExternalJobDescription(description);
     setExternalAgentError("");
-    setExternalAgentStatus("Reading the job posting and asking Gemini to analyze it...");
+    setExternalAgentStatus("The agent is running and processing the job posting.");
+    setExternalProgressStages({ job_details_extracted: "processing" });
+    setExternalProgressError("");
+    setOutreachHandoffPrepared(false);
+    setOutreachTemplateContext(null);
     setExternalJobAnalysis(null);
     setExternalExecutionId(null);
     setExternalJobReviewConfirmed(false);
     setExternalContacts([]);
+    setExternalReviewActionMessage("");
+    setExternalReviewActionError("");
     setExternalAgentPending(true);
 
+    let analysisSaved = false;
     try {
       const response = await fetch("/api/jobs/analyze", {
         method: "POST",
@@ -1395,26 +1656,78 @@ function Dashboard({ userId }: { userId: string }) {
       }
 
       const result = payload as Record<string, unknown>;
-      if (typeof result.executionId === "string") setExternalExecutionId(result.executionId);
+      const executionId = typeof result.executionId === "string" ? result.executionId : null;
+      if (executionId) setExternalExecutionId(executionId);
       if (!response.ok) {
         throw new Error(
           typeof result.error === "string" ? result.error : "Gemini could not analyze this job posting.",
         );
       }
-      if (!isJobAnalysis(result.analysis) || typeof result.executionId !== "string") {
+      if (!isJobAnalysis(result.analysis) || !executionId) {
         throw new Error("The agent returned an invalid execution or job analysis.");
       }
 
       const analysis = result.analysis;
       setExternalJobAnalysis(analysis);
+      analysisSaved = true;
+      const reused = result.reused === true;
+      const savedStatus = typeof result.status === "string" ? result.status : "";
+      const alreadyReviewed = reused && savedStatus === "reviewed";
+      setExternalProgressStages((current) => ({
+        ...current,
+        job_details_extracted: "completed",
+        ...(alreadyReviewed
+          ? { job_details_review: "completed" }
+          : reused && savedStatus === "awaiting_review"
+            ? { job_details_review: "awaiting_approval" }
+            : {}),
+      }));
+      setExternalJobReviewConfirmed(alreadyReviewed);
       setExternalAgentStatus(
-        "Job details were extracted and saved to your account. Review or complete the fields below before confirming them.",
+        alreadyReviewed
+          ? "Loaded the existing analyzed job. Its saved contact shortlist is being restored."
+          : reused && savedStatus === "awaiting_review"
+            ? "Loaded the existing job analysis. Review the saved details and confirm them to continue."
+            : reused
+              ? `Loaded the existing job analysis. Previous run status: ${savedStatus.replace(/_/g, " ")}.`
+              : "Job details were extracted and saved to your account. Review or complete the fields below before confirming them.",
       );
+
+      if (alreadyReviewed) {
+        const contactsResponse = await fetch(
+          `/api/agent/runs/${encodeURIComponent(executionId)}/contacts`,
+          { cache: "no-store" },
+        );
+        const contactsPayload: unknown = await contactsResponse.json();
+        if (contactsResponse.ok && typeof contactsPayload === "object" && contactsPayload !== null && !Array.isArray(contactsPayload)) {
+          const contactsResult = contactsPayload as Record<string, unknown>;
+          applyExternalProgressPayload(contactsPayload, executionId);
+          if (Array.isArray(contactsResult.contacts) && contactsResult.contacts.every(isAgentContact)) {
+            setExternalContacts(contactsResult.contacts);
+            setExternalAgentStatus("Loaded the existing job analysis and saved contact shortlist.");
+          } else {
+            setExternalProgressError("The saved job analysis loaded, but its contact progress response was invalid.");
+            setExternalReviewActionMessage("The saved analysis is ready. Retry contact discovery if its previous shortlist is unavailable.");
+          }
+        } else {
+          setExternalProgressError("The saved job analysis loaded, but its contact progress could not be restored.");
+          setExternalReviewActionMessage("The saved analysis is ready. Retry contact discovery if its previous shortlist is unavailable.");
+        }
+      }
     } catch (error) {
-      setExternalAgentError(
-        error instanceof Error ? error.message : "Unable to analyze this job posting.",
-      );
-      setExternalAgentStatus("");
+      if (!analysisSaved) {
+        setExternalProgressStages((current) => ({ ...current, job_details_extracted: "failed" }));
+        setExternalAgentError(
+          error instanceof Error ? error.message : "Unable to analyze this job posting.",
+        );
+        setExternalAgentStatus("");
+      } else {
+        setExternalProgressError(
+          error instanceof Error
+            ? `The analysis is saved, but its contact progress could not be restored: ${error.message}`
+            : "The analysis is saved, but its contact progress could not be restored.",
+        );
+      }
     } finally {
       setExternalAgentPending(false);
       setAgentRunsRefreshKey((current) => current + 1);
@@ -1431,11 +1744,17 @@ function Dashboard({ userId }: { userId: string }) {
     setExternalJobUrl(url);
     setExternalJobDescription("");
     setExternalAgentError("");
-    setExternalAgentStatus("Reading this job from your signed-in LinkedIn browser...");
+    setExternalAgentStatus("The agent is reading the job details from your signed-in LinkedIn browser.");
+    setExternalProgressStages({ job_details_extracted: "processing" });
+    setExternalProgressError("");
+    setOutreachHandoffPrepared(false);
+    setOutreachTemplateContext(null);
     setExternalJobAnalysis(null);
     setExternalExecutionId(null);
     setExternalJobReviewConfirmed(false);
     setExternalContacts([]);
+    setExternalReviewActionMessage("");
+    setExternalReviewActionError("");
     setExternalAgentPending(true);
 
     try {
@@ -1445,9 +1764,39 @@ function Dashboard({ userId }: { userId: string }) {
       setExternalAgentError(
         error instanceof Error ? error.message : "Could not read the LinkedIn job details in your browser.",
       );
+      setExternalProgressStages((current) => ({ ...current, job_details_extracted: "failed" }));
       setExternalAgentStatus("");
       setExternalAgentPending(false);
     }
+  };
+
+  const runAgentForJob = async (job: Job) => {
+    const url = job.platform === "Himalayas" ? job.sourceUrl : job.jobUrl;
+    if (!url) {
+      setActiveNav("Jobs");
+      setJobsSection("Run Agent");
+      setExternalAgentError("This listing does not have a supported source URL for the agent.");
+      setExternalAgentStatus("");
+      return;
+    }
+
+    const description = [
+      `Job title: ${job.title}`,
+      `Company: ${job.company}`,
+      `Location: ${job.location}`,
+      `Employment type: ${job.employmentType}`,
+      `Experience: ${job.experience}`,
+      job.requiredSkills.length ? `Required skills: ${job.requiredSkills.join(", ")}` : "",
+      job.categories?.length ? `Job categories: ${job.categories.join(", ")}` : "",
+      `Job description:\n${job.description}`,
+    ].filter(Boolean).join("\n");
+
+    setActiveNav("Jobs");
+    setJobsSection("Run Agent");
+    setSelectedPlatform(job.platform);
+    setExternalJobUrl(url);
+    setExternalJobDescription(description);
+    await analyzeExternalJob(url, job.platform, description);
   };
 
   const runExternalAgent = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -1459,21 +1808,33 @@ function Dashboard({ userId }: { userId: string }) {
     field: "title" | "company" | "location" | "employmentType" | "experience" | "description" | "summary",
     value: string,
   ) => {
+    setExternalReviewActionError("");
     setExternalJobAnalysis((current) => current ? { ...current, [field]: value } : current);
   };
 
   const confirmExternalJobDetails = async () => {
-    if (!externalExecutionId || !externalJobAnalysis) return;
+    if (!externalExecutionId || !externalJobAnalysis) {
+      setExternalReviewActionError("Run the job agent again to create a reviewable job execution.");
+      return;
+    }
     if (!externalJobAnalysis.title?.trim() || !externalJobAnalysis.company?.trim() || !externalJobAnalysis.description.trim()) {
-      setExternalAgentError("Add the job title, company, and description before confirming.");
+      setExternalReviewActionError("Complete the job title, company, and description before confirming.");
       return;
     }
 
     setExternalAgentError("");
+    setExternalReviewActionError("");
+    setExternalReviewActionMessage("Saving the confirmed job details…");
     setExternalAgentPending(true);
+    let progressPolling = false;
+    let progressTimer: number | null = null;
+    const stopProgressPolling = () => {
+      progressPolling = false;
+      if (progressTimer !== null) window.clearTimeout(progressTimer);
+    };
     try {
       if (!externalJobReviewConfirmed) {
-        setExternalAgentStatus("Saving confirmed job details…");
+        setExternalProgressStages((current) => ({ ...current, job_details_review: "processing" }));
         const reviewResponse = await fetch(`/api/agent/runs/${encodeURIComponent(externalExecutionId)}/review`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -1488,9 +1849,23 @@ function Dashboard({ userId }: { userId: string }) {
           throw new Error(typeof reviewResult.error === "string" ? reviewResult.error : "Job details could not be saved.");
         }
         setExternalJobReviewConfirmed(true);
+        setExternalProgressStages((current) => ({ ...current, job_details_review: "completed" }));
       }
 
-      setExternalAgentStatus("Job details confirmed. Finding relevant employees and verified work emails…");
+      setExternalReviewActionMessage("Job details saved. The agent is now finding and checking relevant contacts…");
+      setExternalAgentStatus("The agent is finding employees and checking their professional contact details.");
+      setExternalProgressStages((current) => ({
+        ...current,
+        employee_identification: "processing",
+      }));
+      progressPolling = true;
+      const pollProgress = async () => {
+        await refreshExternalProgress(externalExecutionId);
+        if (progressPolling) {
+          progressTimer = window.setTimeout(() => void pollProgress(), 800);
+        }
+      };
+      void pollProgress();
       const contactsResponse = await fetch(`/api/agent/runs/${encodeURIComponent(externalExecutionId)}/contacts`, {
         method: "POST",
       });
@@ -1506,16 +1881,25 @@ function Dashboard({ userId }: { userId: string }) {
         throw new Error("The contact discovery service returned invalid contact data.");
       }
 
+      await refreshExternalProgress(externalExecutionId);
       setExternalContacts(contactsResult.contacts);
       setExternalAgentStatus(
         typeof contactsResult.message === "string"
           ? contactsResult.message
           : `Found ${contactsResult.contacts.length} contacts. Review the shortlist before outreach.`,
       );
+      setExternalReviewActionMessage(
+        typeof contactsResult.message === "string"
+          ? contactsResult.message
+          : `Found ${contactsResult.contacts.length} contacts.`,
+      );
       setAgentRunsRefreshKey((current) => current + 1);
     } catch (error) {
-      setExternalAgentError(error instanceof Error ? error.message : "Unable to confirm the job details.");
+      setExternalReviewActionError(error instanceof Error ? error.message : "Unable to confirm the job details.");
+      await refreshExternalProgress(externalExecutionId);
+      setExternalProgressError("The current step did not complete. The workflow below shows the latest progress recorded by the agent.");
     } finally {
+      stopProgressPolling();
       setExternalAgentPending(false);
     }
   };
@@ -1647,6 +2031,252 @@ function Dashboard({ userId }: { userId: string }) {
     }
   };
 
+  const handleResumeUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+
+    setResumeUploadPending(true);
+    setResumeUploadError("");
+    setResumeUploadMessage("");
+    setUploadedResumeName(file.name);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const response = await fetch("/api/profile/resume", {
+        method: "POST",
+        body: formData,
+      });
+      const payload: unknown = await response.json();
+      const result =
+        typeof payload === "object" && payload !== null && !Array.isArray(payload)
+          ? (payload as Record<string, unknown>)
+          : {};
+
+      if (!response.ok) {
+        throw new Error(
+          typeof result.error === "string" ? result.error : "Could not parse the uploaded resume.",
+        );
+      }
+
+      const extracted =
+        typeof result.profile === "object" && result.profile !== null
+          ? (result.profile as Record<string, unknown>)
+          : {};
+
+      const mergedSkills = Array.from(
+        new Set([
+          ...(isStringArray(extracted.skills) ? extracted.skills : []),
+          ...profile.skills,
+        ]),
+      ).slice(0, 25);
+
+      const extractedLocations = isStringArray(extracted.preferredLocations)
+        ? extracted.preferredLocations
+        : [];
+
+      const updatedProfile: UserProfile = {
+        ...profile,
+        fullName:
+          typeof extracted.fullName === "string" && extracted.fullName.trim()
+            ? extracted.fullName.trim()
+            : profile.fullName,
+        phoneNumber:
+          typeof extracted.phoneNumber === "string" && extracted.phoneNumber.trim()
+            ? extracted.phoneNumber.trim()
+            : profile.phoneNumber,
+        linkedinProfile:
+          typeof extracted.linkedinProfile === "string" && extracted.linkedinProfile.trim()
+            ? extracted.linkedinProfile.trim()
+            : profile.linkedinProfile,
+        currentRole:
+          typeof extracted.currentRole === "string" && extracted.currentRole.trim()
+            ? extracted.currentRole.trim()
+            : profile.currentRole,
+        experienceYears:
+          typeof extracted.experienceYears === "string" && extracted.experienceYears.trim()
+            ? extracted.experienceYears.trim()
+            : profile.experienceYears,
+        experienceMonths:
+          typeof extracted.experienceMonths === "string" && extracted.experienceMonths.trim()
+            ? extracted.experienceMonths.trim()
+            : profile.experienceMonths,
+        preferredLocations: extractedLocations.length
+          ? Array.from(new Set([...extractedLocations, ...profile.preferredLocations])).slice(0, 10)
+          : profile.preferredLocations,
+        skills: mergedSkills,
+        jobTitles:
+          typeof extracted.jobTitles === "string" && extracted.jobTitles.trim()
+            ? extracted.jobTitles.trim()
+            : profile.jobTitles,
+      };
+
+      window.localStorage.setItem(userProfileStorageKey, JSON.stringify(updatedProfile));
+      window.dispatchEvent(new Event(profileChangeEvent));
+      setMarketplaceRefreshKey((current) => current + 1);
+      setProfileError("");
+      setProfileMessage("Profile updated from your resume and job search refreshed.");
+      setResumeUploadMessage(
+        `Parsed ${file.name} and updated your profile.${
+          typeof extracted.summary === "string" && extracted.summary.trim()
+            ? ` ${extracted.summary.trim()}`
+            : ""
+        }`,
+      );
+    } catch (error) {
+      setResumeUploadError(
+        error instanceof Error ? error.message : "Unable to parse the uploaded resume.",
+      );
+    } finally {
+      setResumeUploadPending(false);
+    }
+  };
+
+  const persistSalesPipeline = (next: SavedSalesLead[]) => {
+    setSalesPipeline(next);
+    try {
+      window.localStorage.setItem(salesPipelineStorageKeyForUser(userId), JSON.stringify(next));
+    } catch {
+      setSalesSearchError("Saved leads could not be persisted in local browser storage.");
+    }
+  };
+
+  const searchSalesProjects = async (event?: React.FormEvent<HTMLFormElement>) => {
+    if (event) event.preventDefault();
+    setSalesSearchLoading(true);
+    setSalesSearchError("");
+    setSalesSearchMessage("");
+
+    const effectiveQuery =
+      salesQuery.trim() || profile.currentRole || profile.skills.slice(0, 3).join(" ");
+
+    try {
+      const response = await fetch("/api/sales/projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          query: effectiveQuery,
+          category: salesCategory,
+          engagementType: salesEngagementType,
+          region: salesRegion,
+        }),
+      });
+      const payload: unknown = await response.json();
+      const result =
+        typeof payload === "object" && payload !== null && !Array.isArray(payload)
+          ? (payload as Record<string, unknown>)
+          : {};
+      if (!response.ok) {
+        throw new Error(
+          typeof result.error === "string" ? result.error : "Project search failed.",
+        );
+      }
+      const list = Array.isArray(result.projects) ? (result.projects as SalesProject[]) : [];
+      setSalesProjects(list);
+      setSalesSearchMessage(
+        typeof result.message === "string" ? result.message : `Found ${list.length} project leads.`,
+      );
+    } catch (error) {
+      setSalesProjects([]);
+      setSalesSearchError(
+        error instanceof Error ? error.message : "Unable to search project leads.",
+      );
+    } finally {
+      setSalesSearchLoading(false);
+    }
+  };
+
+  const saveProjectToPipeline = (project: SalesProject) => {
+    if (salesPipeline.some((lead) => lead.id === project.id)) {
+      setSalesSelectedLeadId(project.id);
+      setSalesPitchFeedback("This project is already in your pipeline.");
+      return;
+    }
+    const newLead: SavedSalesLead = {
+      ...project,
+      stage: "New Lead",
+      notes: "",
+      contactEmail: "",
+      savedAt: new Date().toISOString().slice(0, 10),
+    };
+    persistSalesPipeline([newLead, ...salesPipeline]);
+    setSalesSelectedLeadId(newLead.id);
+    setSalesPitchFeedback(`Added "${project.title}" at ${project.company} to your sales pipeline.`);
+  };
+
+  const addCustomSalesLead = (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget);
+    const title = String(formData.get("projectTitle") ?? "").trim();
+    const company = String(formData.get("clientCompany") ?? "").trim();
+    if (!title || !company) return;
+    const sourceUrl = String(formData.get("projectUrl") ?? "").trim();
+    const compensation = String(formData.get("budget") ?? "").trim() || "Scope TBD";
+    const contactEmail = String(formData.get("contactEmail") ?? "").trim();
+    const notes = String(formData.get("notes") ?? "").trim();
+    const customId = `custom:${crypto.randomUUID()}`;
+    const newLead: SavedSalesLead = {
+      id: customId,
+      title,
+      company,
+      category: "Client Project",
+      engagementType: "Project / Retainer",
+      location: salesRegion.trim() || "Remote",
+      compensation,
+      description: notes || `Custom project opportunity for ${company}.`,
+      skills: profile.skills.slice(0, 5),
+      sourceUrl,
+      sourcePlatform: "Custom",
+      postedAt: new Date().toISOString().slice(0, 10),
+      pitchAngle: `Tailored proposal for ${company} covering ${title}.`,
+      relevanceScore: 95,
+      stage: "New Lead",
+      notes,
+      contactEmail,
+      savedAt: new Date().toISOString().slice(0, 10),
+    };
+    persistSalesPipeline([newLead, ...salesPipeline]);
+    setSalesSelectedLeadId(customId);
+    setSalesShowCustomForm(false);
+    setSalesPitchFeedback(`Saved custom lead "${title}" for ${company}.`);
+    event.currentTarget.reset();
+  };
+
+  const updateSalesLead = (leadId: string, patch: Partial<SavedSalesLead>) => {
+    persistSalesPipeline(
+      salesPipeline.map((lead) => (lead.id === leadId ? { ...lead, ...patch } : lead)),
+    );
+  };
+
+  const removeSalesLead = (leadId: string) => {
+    persistSalesPipeline(salesPipeline.filter((lead) => lead.id !== leadId));
+    if (salesSelectedLeadId === leadId) setSalesSelectedLeadId(null);
+  };
+
+  const buildSalesPitchText = (lead: SavedSalesLead) => {
+    const sender = profile.fullName || deriveNameFromEmail(userEmail);
+    const role = profile.currentRole || "Specialist";
+    const skillsText = profile.skills.slice(0, 5).join(", ") || "full-cycle delivery";
+    return [
+      `Hi ${lead.company} team,`,
+      "",
+      `I saw your ${lead.title} project requirement and would love to help deliver it.`,
+      `I work as a ${role} with hands-on experience in ${skillsText}.`,
+      "",
+      `${lead.pitchAngle}`,
+      "",
+      "Would you be open to a quick 15-minute call this week to review scope and timeline?",
+      "",
+      `Best regards,`,
+      sender,
+      profile.linkedinProfile ? `LinkedIn: ${profile.linkedinProfile}` : "",
+    ]
+      .filter((line, index, arr) => !(line === "" && arr[index - 1] === ""))
+      .join("\n");
+  };
+
   const addJob = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -1680,6 +2310,188 @@ function Dashboard({ userId }: { userId: string }) {
     setShowAdd(false);
   };
 
+  const saveOutreachProgress = async (
+    executionId: string,
+    contactId: string,
+    channel: "Gmail" | "LinkedIn",
+    stageKey: "outreach_prepared" | "referral_preparation_completed",
+  ) => {
+    try {
+      const response = await fetch(`/api/agent/runs/${encodeURIComponent(executionId)}/contacts`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contactId, channel, stageKey }),
+      });
+      const payload: unknown = await response.json();
+      if (!response.ok) {
+        const result = typeof payload === "object" && payload !== null && !Array.isArray(payload)
+          ? payload as Record<string, unknown>
+          : {};
+        throw new Error(typeof result.error === "string" ? result.error : "Outreach progress could not be saved.");
+      }
+      setExternalProgressStages((current) => ({ ...current, [stageKey]: "completed" }));
+      setExternalProgressError("");
+      setAgentRunsRefreshKey((current) => current + 1);
+    } catch (error) {
+      setExternalProgressError(error instanceof Error ? error.message : "Outreach progress could not be saved.");
+    }
+  };
+
+  const openContactTemplate = (contact: AgentContact, channel: "Gmail" | "LinkedIn") => {
+    if (!externalJobAnalysis || !externalExecutionId) return;
+    setOutreachTemplateContext({
+      executionId: externalExecutionId,
+      contact,
+      job: {
+        title: externalJobAnalysis.title ?? "",
+        company: externalJobAnalysis.company ?? "",
+        location: externalJobAnalysis.location ?? "",
+      },
+    });
+    setOutreachTemplateMessage("");
+    setTemplateChannel(channel);
+    setTemplateView("Rich Text");
+    setConfigureTab("Message Templates");
+    setActiveNav("Configure");
+    setConfigureMessage("");
+    setConfigureError("");
+    setExternalProgressStages((current) => ({
+      ...current,
+      outreach_prepared: "completed",
+      referral_preparation_completed: "awaiting_approval",
+    }));
+    setOutreachHandoffPrepared(false);
+    void saveOutreachProgress(externalExecutionId, contact.id, channel, "outreach_prepared");
+  };
+
+  const templateMarkup = templateChannel === "Gmail"
+    ? configureSettings.gmailTemplateMode === "Write Your Own"
+      ? configureSettings.gmailTemplateMessage
+      : defaultConfigureSettings.gmailTemplateMessage
+    : configureSettings.linkedinTemplateMode === "Write Your Own"
+      ? configureSettings.linkedinTemplateMessage
+      : defaultConfigureSettings.linkedinTemplateMessage;
+  const personalizedOutreachBody = outreachTemplateContext
+    ? templateAsText(fillTemplate(
+        templateMarkup,
+        outreachTemplateContext.job,
+        profile,
+        outreachTemplateContext.contact.full_name,
+      ))
+    : "";
+  const personalizedOutreachSubject = outreachTemplateContext && templateChannel === "Gmail"
+    ? fillTemplate(
+        configureSettings.gmailTemplateMode === "Write Your Own"
+          ? configureSettings.gmailTemplateSubject
+          : defaultConfigureSettings.gmailTemplateSubject,
+        outreachTemplateContext.job,
+        profile,
+        outreachTemplateContext.contact.full_name,
+      )
+    : "";
+  const progressStatusForStage = (stageKey: string): AgentProgressStatus => {
+    const status = externalProgressStages[stageKey];
+    if (status === "completed") return "completed";
+    if (status === "failed") return "failed";
+    if (status === "processing") return "in_progress";
+    return "pending";
+  };
+  const agentWorkflowSteps: Array<{ key: string; label: string; status: AgentProgressStatus }> = [
+    {
+      key: "analysis",
+      label: "Analyzing the job description and requirements",
+      status: externalJobAnalysis
+        ? "completed"
+        : progressStatusForStage("job_details_extracted") === "failed"
+          ? "failed"
+          : externalAgentPending
+            ? "in_progress"
+            : "pending",
+    },
+    {
+      key: "review",
+      label: "Reviewing and saving the confirmed job details",
+      status: externalJobReviewConfirmed
+        ? "completed"
+        : progressStatusForStage("job_details_review") === "failed"
+          ? "failed"
+          : externalJobAnalysis && externalAgentPending
+            ? "in_progress"
+            : "pending",
+    },
+    { key: "employees", label: "Identifying relevant employees at the target company", status: progressStatusForStage("employee_identification") },
+    { key: "profiles", label: "Fetching LinkedIn profiles and professional details", status: progressStatusForStage("professional_profiles_retrieved") },
+    { key: "emails", label: "Finding and checking available work email addresses", status: progressStatusForStage("work_emails_verified") },
+    { key: "ranking", label: "Ranking contacts by relevance to the job", status: progressStatusForStage("contacts_ranked") },
+    { key: "shortlist", label: "Saving the relevant contact shortlist", status: progressStatusForStage("contacts_discovered") },
+    {
+      key: "templates",
+      label: "Preparing personalized Email and LinkedIn outreach templates",
+      status: outreachTemplateContext || progressStatusForStage("outreach_prepared") === "completed"
+        ? "completed"
+        : "pending",
+    },
+    {
+      key: "handoff",
+      label: "Completing referral outreach preparation for your review",
+      status: outreachHandoffPrepared || progressStatusForStage("referral_preparation_completed") === "completed"
+        ? "completed"
+        : "pending",
+    },
+  ];
+
+  const launchOutreachTemplate = () => {
+    if (!outreachTemplateContext) return;
+    if (templateChannel === "Gmail") {
+      if (outreachTemplateContext.contact.email_status !== "valid") {
+        setOutreachTemplateMessage("This email is not verified, so an email draft was not opened.");
+        return;
+      }
+      const query = new URLSearchParams({
+        subject: personalizedOutreachSubject,
+        body: personalizedOutreachBody,
+      });
+      window.open(
+        `mailto:${encodeURIComponent(outreachTemplateContext.contact.email)}?${query.toString()}`,
+        "_self",
+      );
+      setOutreachTemplateMessage("Opened an email draft. Review it in your mail app before sending.");
+      setOutreachHandoffPrepared(true);
+      setExternalProgressStages((current) => ({ ...current, referral_preparation_completed: "completed" }));
+      void saveOutreachProgress(
+        outreachTemplateContext.executionId,
+        outreachTemplateContext.contact.id,
+        "Gmail",
+        "referral_preparation_completed",
+      );
+      return;
+    }
+
+    if (!outreachTemplateContext.contact.linkedin_url) {
+      setOutreachTemplateMessage("No LinkedIn profile is available for this contact.");
+      return;
+    }
+    window.open(outreachTemplateContext.contact.linkedin_url, "_blank", "noopener,noreferrer");
+    if (!navigator.clipboard?.writeText) {
+      setOutreachTemplateMessage("Opened the LinkedIn profile. Copy the personalized message below before sending.");
+      return;
+    }
+    void navigator.clipboard.writeText(personalizedOutreachBody).then(
+      () => {
+        setOutreachTemplateMessage("Opened the LinkedIn profile and copied the personalized message.");
+        setOutreachHandoffPrepared(true);
+        setExternalProgressStages((current) => ({ ...current, referral_preparation_completed: "completed" }));
+        void saveOutreachProgress(
+          outreachTemplateContext.executionId,
+          outreachTemplateContext.contact.id,
+          "LinkedIn",
+          "referral_preparation_completed",
+        );
+      },
+      () => setOutreachTemplateMessage("Opened the LinkedIn profile. Copy the personalized message below before sending."),
+    );
+  };
+
   const openJob = (job: Job, replyDraft?: string) => {
     setSelectedJob(job);
     setDraft(
@@ -1708,6 +2520,7 @@ function Dashboard({ userId }: { userId: string }) {
           {[
             ["Overview", LayoutDashboard],
             ["Jobs", BriefcaseBusiness],
+            ["Sales", TrendingUp],
             ["My Activity", Activity],
             ["Profile", UserRound],
             ["Configure", Settings],
@@ -1758,7 +2571,7 @@ function Dashboard({ userId }: { userId: string }) {
               </div>
 
               <div className="configure-integration-note" role="note">
-                These preferences are saved in this browser and used by the available draft and run flows. Gemini job analysis is available locally; Gmail/LinkedIn authorization, live AI rewriting, and background automation are not connected in this demo.
+                These preferences are saved in this browser and used by the available draft and run flows. Job analysis is available; Gmail/LinkedIn authorization, live message rewriting, and background automation are not connected in this demo.
               </div>
 
               <section className="gemini-connection-card" aria-labelledby="gemini-connection-title">
@@ -1951,6 +2764,34 @@ function Dashboard({ userId }: { userId: string }) {
                       <div className="template-preview"><strong>Template 1 preview</strong><p>Hi, I’m interested in this role and would love to connect and learn more.</p></div>
                     )
                   )}
+                  {outreachTemplateContext && (
+                    <section className="contact-outreach-preview" aria-label="Personalized outreach draft">
+                      <div className="configure-panel-heading">
+                        <div>
+                          <h3>Draft for {outreachTemplateContext.contact.full_name}</h3>
+                          <p>{outreachTemplateContext.contact.email} · {outreachTemplateContext.job.title} at {outreachTemplateContext.job.company}</p>
+                        </div>
+                        <button type="button" className="secondary-button" onClick={() => {
+                          setOutreachTemplateContext(null);
+                          setOutreachTemplateMessage("");
+                        }}>Clear contact</button>
+                      </div>
+                      <AgentWorkflowSteps steps={agentWorkflowSteps} />
+                      {externalProgressError && <p className="configure-inline-note" role="alert">{externalProgressError}</p>}
+                      {templateChannel === "Gmail" && <p><strong>Subject:</strong> {personalizedOutreachSubject}</p>}
+                      <pre>{personalizedOutreachBody}</pre>
+                      <button
+                        type="button"
+                        className="add-button"
+                        disabled={templateChannel === "Gmail" && outreachTemplateContext.contact.email_status !== "valid"}
+                        onClick={launchOutreachTemplate}
+                      >
+                        {templateChannel === "Gmail" ? "Open email draft" : "Open LinkedIn and copy message"}
+                      </button>
+                      {outreachTemplateMessage && <p className="configure-inline-note" role="status">{outreachTemplateMessage}</p>}
+                      <p className="configure-helper-note">Messages are not sent automatically. Review and send them yourself.</p>
+                    </section>
+                  )}
                   <button className="add-button configure-save-button" type="button" onClick={() => saveConfigureSettings(`${templateChannel} template saved.`)}><Save size={15} /> Save Template</button>
                 </section>
               ) : configureTab === "Connected Accounts" ? (
@@ -2053,17 +2894,44 @@ function Dashboard({ userId }: { userId: string }) {
                 </div>
                 <div>
                   <p className="eyebrow">Your account</p>
-                  <h2>{profile.fullName}</h2>
-                  <p>Keep your profile and job preferences up to date to improve your matches.</p>
+                  <h2>{profile.fullName || deriveNameFromEmail(userEmail)}</h2>
+                  <p>{userEmail ? `${userEmail} · ` : ""}Keep your profile and job preferences up to date to improve your matches.</p>
                 </div>
               </div>
 
               <form className="profile-form" key={profileSnapshot ?? "new-profile"} onSubmit={saveProfile}>
                 <section className="panel profile-panel">
                   <div className="panel-heading">
-                    <div><h2>Resume & contact</h2><p>How employers can learn about and reach you</p></div>
+                    <div><h2>Resume & contact</h2><p>Upload your resume to auto-fill your profile and refresh matching jobs</p></div>
                   </div>
                   <div className="profile-fields">
+                    <div className="field-wide resume-upload-box">
+                      <div className="resume-upload-copy">
+                        <strong><FileText size={16} /> Upload resume (PDF, DOCX, TXT)</strong>
+                        <small>
+                          {uploadedResumeName
+                            ? `Last uploaded: ${uploadedResumeName}`
+                            : "Automatically extracts your name, role, skills, experience, and preferred locations."}
+                        </small>
+                      </div>
+                      <label className="secondary-button resume-upload-button">
+                        <Upload size={15} />
+                        <span>{resumeUploadPending ? "Parsing resume…" : "Choose resume file"}</span>
+                        <input
+                          type="file"
+                          accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+                          onChange={handleResumeUpload}
+                          disabled={resumeUploadPending}
+                          hidden
+                        />
+                      </label>
+                    </div>
+                    {resumeUploadMessage && (
+                      <p className="field-wide save-message" role="status"><CheckCircle2 size={15} />{resumeUploadMessage}</p>
+                    )}
+                    {resumeUploadError && (
+                      <p className="field-wide save-error" role="alert">{resumeUploadError}</p>
+                    )}
                     <label className="field-wide">Resume link<input name="resumeLink" type="url" defaultValue={profile.resumeLink} placeholder="Paste a link to your resume" /></label>
                     <label>Full name<input name="fullName" required defaultValue={profile.fullName} /></label>
                     <label>Phone number<input name="phoneNumber" type="tel" defaultValue={profile.phoneNumber} placeholder="+1 555 123 4567" /></label>
@@ -2185,6 +3053,309 @@ function Dashboard({ userId }: { userId: string }) {
                   <button className="add-button" type="submit"><Save size={16} /> Save profile</button>
                 </div>
               </form>
+
+              <section className="panel profile-panel profile-jobs-panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Matching Job Search</h2>
+                    <p>
+                      {jobMarketplaceLoading
+                        ? "Searching live jobs based on your profile…"
+                        : jobMarketplaceError
+                          ? jobMarketplaceError
+                          : marketplaceJobs.length
+                            ? `${marketplaceJobs.length} live jobs matched for ${profileRoleTitles.join(", ") || "your profile"}`
+                            : jobMarketplaceMessage || "Upload your resume or add a target role to see matching jobs."}
+                    </p>
+                  </div>
+                  <button type="button" className="text-button" onClick={() => setActiveNav("Jobs")}>
+                    View all in Jobs <ArrowRight size={14} />
+                  </button>
+                </div>
+                <div className="platform-launch-bar">
+                  <span>Open live search in your browser:</span>
+                  {buildPlatformSearchLinks(
+                    profileRoleTitles[0] || profile.skills.slice(0, 2).join(" "),
+                    profile.preferredLocations[0] || "",
+                  ).map((item) => (
+                    <a
+                      key={item.platform}
+                      href={item.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="secondary-button platform-launch-link"
+                    >
+                      Search {item.platform} <ArrowUpRight size={13} />
+                    </a>
+                  ))}
+                </div>
+                {marketplaceJobs.length > 0 && (
+                  <div className="profile-matched-jobs">
+                    {marketplaceJobs.slice(0, 4).map((job) => (
+                      <article className="recommended-job-card" key={job.id}>
+                        <div className="job-card-head">
+                          <div className="company-badge">{job.logo}</div>
+                          <div>
+                            <strong>{job.title}</strong>
+                            <span>{job.company}</span>
+                          </div>
+                        </div>
+                        <p className="job-meta"><MapPin size={13} /> {job.location}</p>
+                        <div className="job-card-actions">
+                          <button type="button" className="job-run-button" onClick={() => runAgentForJob(job)}>
+                            <Sparkles size={14} /> Run Agent
+                          </button>
+                          <a className="marketplace-source-link" href={job.sourceUrl} target="_blank" rel="noreferrer">
+                            Listing <ArrowUpRight size={12} />
+                          </a>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </section>
+          ) : activeNav === "Sales" ? (
+            <section className="sales-module">
+              <div className="overview-heading">
+                <div>
+                  <p className="eyebrow">Projects & client acquisition</p>
+                  <h2>Sales & Projects Search</h2>
+                  <p>Search live contract/project opportunities, track client leads, and send tailored pitches.</p>
+                </div>
+                <div className="sales-header-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setSalesShowCustomForm((current) => !current)}
+                  >
+                    <Plus size={15} /> {salesShowCustomForm ? "Close custom lead" : "Add custom project"}
+                  </button>
+                  <button
+                    type="button"
+                    className="add-button"
+                    onClick={() => void searchSalesProjects()}
+                    disabled={salesSearchLoading}
+                  >
+                    <FolderSearch size={15} /> {salesSearchLoading ? "Searching…" : "Find Projects"}
+                  </button>
+                </div>
+              </div>
+
+              <form className="panel sales-search-panel" onSubmit={searchSalesProjects}>
+                <div className="sales-search-grid">
+                  <label>
+                    Project keywords / tech stack
+                    <input
+                      type="text"
+                      value={salesQuery}
+                      onChange={(event) => setSalesQuery(event.target.value)}
+                      placeholder={profile.skills.slice(0, 3).join(", ") || "e.g. Next.js, AI Automation, React, SaaS"}
+                    />
+                  </label>
+                  <label>
+                    Category
+                    <select value={salesCategory} onChange={(event) => setSalesCategory(event.target.value)}>
+                      <option value="All">All categories</option>
+                      <option value="Software">Software & Engineering</option>
+                      <option value="Design">Design & Product</option>
+                      <option value="Marketing">Marketing & Growth</option>
+                      <option value="Data">Data & AI</option>
+                      <option value="Sales">Sales & Business</option>
+                    </select>
+                  </label>
+                  <label>
+                    Engagement type
+                    <select value={salesEngagementType} onChange={(event) => setSalesEngagementType(event.target.value)}>
+                      <option value="All">All types</option>
+                      <option value="Contract">Contract</option>
+                      <option value="Freelance">Freelance</option>
+                      <option value="Part-time">Part-time / Retainer</option>
+                    </select>
+                  </label>
+                  <label>
+                    Region
+                    <input
+                      type="text"
+                      value={salesRegion}
+                      onChange={(event) => setSalesRegion(event.target.value)}
+                      placeholder="e.g. US, Europe, India, Worldwide"
+                    />
+                  </label>
+                </div>
+                <div className="sales-search-footer">
+                  <span>
+                    {salesSearchError ? (
+                      <strong className="save-error">{salesSearchError}</strong>
+                    ) : salesSearchMessage ? (
+                      salesSearchMessage
+                    ) : (
+                      "Searches live Himalayas & Remotive project/contract listings."
+                    )}
+                  </span>
+                  <button type="submit" className="add-button" disabled={salesSearchLoading}>
+                    <Search size={15} /> {salesSearchLoading ? "Searching…" : "Search Projects"}
+                  </button>
+                </div>
+              </form>
+
+              {salesShowCustomForm && (
+                <form className="panel sales-custom-form" onSubmit={addCustomSalesLead}>
+                  <div className="panel-heading">
+                    <div><h3>Add Custom Project / Client Lead</h3><p>Track an inbound or outbound project opportunity in your pipeline</p></div>
+                  </div>
+                  <div className="profile-fields">
+                    <label>Project title<input name="projectTitle" required placeholder="e.g. SaaS Dashboard Redesign" /></label>
+                    <label>Client / Company<input name="clientCompany" required placeholder="e.g. Acme Labs" /></label>
+                    <label>Project or website URL<input name="projectUrl" type="url" placeholder="https://example.com" /></label>
+                    <label>Estimated budget / rate<input name="budget" placeholder="e.g. $5,000 fixed or $80/hr" /></label>
+                    <label>Client email<input name="contactEmail" type="email" placeholder="founder@company.com" /></label>
+                    <label className="field-wide">Scope / notes<textarea name="notes" rows={2} placeholder="Key deliverables, timeline, or pitch notes" /></label>
+                  </div>
+                  <div className="modal-actions">
+                    <button type="button" className="secondary-button" onClick={() => setSalesShowCustomForm(false)}>Cancel</button>
+                    <button type="submit" className="add-button"><Plus size={15} /> Save to Pipeline</button>
+                  </div>
+                </form>
+              )}
+
+              {salesPitchFeedback && (
+                <p className="configure-feedback" role="status"><CheckCircle2 size={15} />{salesPitchFeedback}</p>
+              )}
+
+              <div className="sales-workspace-grid">
+                <section className="panel sales-results-panel">
+                  <div className="panel-heading">
+                    <div><h3>Live Project Opportunities ({salesProjects.length})</h3><p>Click Save to Pipeline to prepare a tailored pitch</p></div>
+                  </div>
+                  {salesProjects.length === 0 ? (
+                    <div className="sales-empty-state">
+                      <FolderSearch size={28} />
+                      <p>Run a search above to discover live contract & project opportunities.</p>
+                    </div>
+                  ) : (
+                    <div className="sales-project-list">
+                      {salesProjects.map((project) => {
+                        const alreadySaved = salesPipeline.some((lead) => lead.id === project.id);
+                        return (
+                          <article className="sales-project-card" key={project.id}>
+                            <div className="sales-project-head">
+                              <div>
+                                <strong>{project.title}</strong>
+                                <span>{project.company} · {project.sourcePlatform} · {project.engagementType}</span>
+                              </div>
+                              <span className="sales-score-pill">{project.relevanceScore}% fit</span>
+                            </div>
+                            <p className="sales-project-desc">{project.description}</p>
+                            <p className="sales-pitch-angle"><strong>Pitch angle:</strong> {project.pitchAngle}</p>
+                            <div className="sales-project-meta">
+                              <span><MapPin size={12} /> {project.location}</span>
+                              <span>{project.compensation}</span>
+                            </div>
+                            <div className="sales-project-actions">
+                              <button
+                                type="button"
+                                className={alreadySaved ? "secondary-button" : "add-button"}
+                                onClick={() => saveProjectToPipeline(project)}
+                              >
+                                {alreadySaved ? "In Pipeline" : "Save to Pipeline"}
+                              </button>
+                              {project.sourceUrl && (
+                                <a className="marketplace-source-link" href={project.sourceUrl} target="_blank" rel="noreferrer">
+                                  View listing <ArrowUpRight size={13} />
+                                </a>
+                              )}
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+
+                <section className="panel sales-pipeline-panel">
+                  <div className="panel-heading">
+                    <div><h3>Your Sales Pipeline ({salesPipeline.length})</h3><p>Manage stages and send pitches from your profile</p></div>
+                  </div>
+                  {salesPipeline.length === 0 ? (
+                    <div className="sales-empty-state">
+                      <TrendingUp size={28} />
+                      <p>Save a project from search results or add a custom client lead.</p>
+                    </div>
+                  ) : (
+                    <div className="sales-pipeline-list">
+                      {salesPipeline.map((lead) => {
+                        const isSelected = salesSelectedLeadId === lead.id;
+                        const pitchText = buildSalesPitchText(lead);
+                        const mailtoHref = `mailto:${encodeURIComponent(lead.contactEmail)}?subject=${encodeURIComponent(`Proposal for ${lead.title} (${lead.company})`)}&body=${encodeURIComponent(pitchText)}`;
+                        return (
+                          <article className="sales-lead-card" key={lead.id}>
+                            <div className="sales-project-head">
+                              <div>
+                                <strong>{lead.title}</strong>
+                                <span>{lead.company} · {lead.compensation}</span>
+                              </div>
+                              <select
+                                aria-label={`Stage for ${lead.title}`}
+                                value={lead.stage}
+                                onChange={(event) => updateSalesLead(lead.id, { stage: event.target.value as SalesLeadStage })}
+                              >
+                                <option value="New Lead">New Lead</option>
+                                <option value="Contacted">Contacted</option>
+                                <option value="Proposal Sent">Proposal Sent</option>
+                                <option value="Won">Won</option>
+                                <option value="Archived">Archived</option>
+                              </select>
+                            </div>
+                            <div className="sales-lead-controls">
+                              <input
+                                type="email"
+                                value={lead.contactEmail}
+                                onChange={(event) => updateSalesLead(lead.id, { contactEmail: event.target.value })}
+                                placeholder="Client contact email (optional)"
+                              />
+                              <button
+                                type="button"
+                                className="secondary-button"
+                                onClick={() => setSalesSelectedLeadId(isSelected ? null : lead.id)}
+                              >
+                                {isSelected ? "Hide Pitch" : "Prepare Pitch"}
+                              </button>
+                              <button
+                                type="button"
+                                className="text-button"
+                                onClick={() => removeSalesLead(lead.id)}
+                              >
+                                Remove
+                              </button>
+                            </div>
+                            {isSelected && (
+                              <div className="sales-pitch-box">
+                                <textarea readOnly rows={7} value={pitchText} />
+                                <div className="sales-project-actions">
+                                  <a className="add-button" href={mailtoHref}>
+                                    <Mail size={14} /> Open Email Pitch
+                                  </a>
+                                  <button
+                                    type="button"
+                                    className="secondary-button"
+                                    onClick={() => {
+                                      void navigator.clipboard?.writeText(pitchText);
+                                      setSalesPitchFeedback("Pitch copied to clipboard.");
+                                    }}
+                                  >
+                                    Copy Pitch
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </div>
             </section>
           ) : activeNav === "Overview" ? (
             <>
@@ -2311,7 +3482,13 @@ function Dashboard({ userId }: { userId: string }) {
                         <p className="recommended-location"><MapPin size={14} />{job.location}</p>
                         <div className="marketplace-job-links">
                           <a href={job.sourceUrl} target="_blank" rel="noreferrer">Source: Himalayas</a>
-                          <a href={job.jobUrl} target="_blank" rel="noreferrer">Apply <ArrowUpRight size={13} /></a>
+                          <button
+                            type="button"
+                            onClick={() => void runAgentForJob(job)}
+                            disabled={externalAgentPending}
+                          >
+                            {externalAgentPending ? "Starting agent…" : "Apply"} <ArrowUpRight size={13} />
+                          </button>
                         </div>
                       </article>
                     ))}
@@ -2611,6 +3788,31 @@ function Dashboard({ userId }: { userId: string }) {
                     </select>
                   </div>
 
+                  <div className="platform-launch-bar">
+                    <span>Search on external boards (opens pre-filled in your browser):</span>
+                    {buildPlatformSearchLinks(
+                      jobsSearch.trim() || profileRoleTitles[0] || profile.skills.slice(0, 2).join(" "),
+                      profile.preferredLocations[0] || "",
+                    ).map((item) => (
+                      <a
+                        key={item.platform}
+                        href={item.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="secondary-button platform-launch-link"
+                      >
+                        {item.platform} <ArrowUpRight size={13} />
+                      </a>
+                    ))}
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => setJobsSection("Run Agent")}
+                    >
+                      Paste URL in Run Agent <ArrowRight size={13} />
+                    </button>
+                  </div>
+
                   <div className="all-jobs-list">
                     {filteredJobs.length ? filteredJobs.map((job) => (
                       <article className="all-job-card" key={job.id}>
@@ -2642,7 +3844,17 @@ function Dashboard({ userId }: { userId: string }) {
                           </div>
                         </div>
                         <div className="all-job-footer">
-                          <a href={job.jobUrl} target="_blank" rel="noreferrer">{job.platform === "Himalayas" ? "Apply" : "View job posting"} <ArrowUpRight size={14} /></a>
+                          {job.platform === "Himalayas" ? (
+                            <button
+                              type="button"
+                              onClick={() => void runAgentForJob(job)}
+                              disabled={externalAgentPending}
+                            >
+                              {externalAgentPending ? "Starting agent…" : "Apply"} <ArrowUpRight size={14} />
+                            </button>
+                          ) : (
+                            <a href={job.jobUrl} target="_blank" rel="noreferrer">View job posting <ArrowUpRight size={14} /></a>
+                          )}
                           {job.sourceUrl ? <a href={job.sourceUrl} target="_blank" rel="noreferrer">Source: Himalayas</a> : <span>{job.score}% profile match</span>}
                         </div>
                       </article>
@@ -2693,10 +3905,10 @@ function Dashboard({ userId }: { userId: string }) {
               ) : (
                 <div className="external-agent-section">
                   <div className="jobs-subsection-heading">
-                    <div><h3>Run Agent on an external job</h3><p>Choose a platform, copy a job link, then submit it for processing.</p></div>
+                    <div><h3>Run Agent on a job</h3><p>Submit a supported job link to analyze it and prepare relevant referrals.</p></div>
                   </div>
                   <div className="platform-tabs" role="tablist" aria-label="Job platform">
-                    {(["LinkedIn", "Naukri", "Indeed"] as const).map((platform) => (
+                    {(["LinkedIn", "Naukri", "Indeed", "Himalayas"] as const).map((platform) => (
                       <button
                         type="button"
                         role="tab"
@@ -2709,10 +3921,16 @@ function Dashboard({ userId }: { userId: string }) {
                           setExternalJobDescription("");
                           setExternalAgentError("");
                           setExternalAgentStatus("");
+                          setExternalProgressStages({});
+                          setExternalProgressError("");
+                          setOutreachHandoffPrepared(false);
+                          setOutreachTemplateContext(null);
                           setExternalJobAnalysis(null);
                           setExternalExecutionId(null);
                           setExternalJobReviewConfirmed(false);
                           setExternalContacts([]);
+                          setExternalReviewActionMessage("");
+                          setExternalReviewActionError("");
                         }}
                         disabled={externalAgentPending}
                       >
@@ -2721,13 +3939,22 @@ function Dashboard({ userId }: { userId: string }) {
                     ))}
                   </div>
                   <div className="platform-instructions">
-                    <h4>How to copy a {selectedPlatform} job link</h4>
-                    <ol>
-                      <li>Open the job posting in the {selectedPlatform} app.</li>
-                      <li>{selectedPlatform === "Naukri" ? "Tap the Share icon" : "Tap the Share option"} at the top of the job posting.</li>
-                      <li>Select <strong>Copy Link</strong>.</li>
-                      <li>Return to HAPPY Agent and paste the copied link below.</li>
-                    </ol>
+                    {selectedPlatform === "Himalayas" ? (
+                      <>
+                        <h4>Run the agent on a Himalayas listing</h4>
+                        <p>Paste a Himalayas job page URL. Apply actions from the marketplace already include the listing details.</p>
+                      </>
+                    ) : (
+                      <>
+                        <h4>How to copy a {selectedPlatform} job link</h4>
+                        <ol>
+                          <li>Open the job posting in the {selectedPlatform} app.</li>
+                          <li>{selectedPlatform === "Naukri" ? "Tap the Share icon" : "Tap the Share option"} at the top of the job posting.</li>
+                          <li>Select <strong>Copy Link</strong>.</li>
+                          <li>Return to HAPPY Agent and paste the copied link below.</li>
+                        </ol>
+                      </>
+                    )}
                   </div>
                   <form className="external-agent-form" onSubmit={runExternalAgent}>
                     <label htmlFor="external-job-url">Paste {selectedPlatform} job URL</label>
@@ -2741,16 +3968,22 @@ function Dashboard({ userId }: { userId: string }) {
                         onChange={(event) => {
                           setExternalJobUrl(event.target.value);
                           setExternalAgentError("");
+                          setExternalProgressStages({});
+                          setExternalProgressError("");
+                          setOutreachHandoffPrepared(false);
+                          setOutreachTemplateContext(null);
                           setExternalJobAnalysis(null);
                           setExternalAgentStatus("");
                           setExternalExecutionId(null);
                           setExternalJobReviewConfirmed(false);
                           setExternalContacts([]);
+                          setExternalReviewActionMessage("");
+                          setExternalReviewActionError("");
                         }}
                         placeholder={`https://www.${selectedPlatform.toLowerCase()}.com/...`}
                       />
                       <button type="submit" className="add-button" disabled={externalAgentPending}>
-                        <Sparkles size={16} /> {externalAgentPending ? "Analyzing job..." : "Run Agent"}
+                        <Sparkles size={16} /> {externalAgentPending ? "Agent running…" : "Run Agent"}
                       </button>
                     </div>
                     <label className="external-job-description-label" htmlFor="external-job-description">
@@ -2764,35 +3997,44 @@ function Dashboard({ userId }: { userId: string }) {
                       onChange={(event) => {
                         setExternalJobDescription(event.target.value);
                         setExternalAgentError("");
+                        setExternalProgressStages({});
+                        setExternalProgressError("");
+                        setOutreachHandoffPrepared(false);
+                        setOutreachTemplateContext(null);
                         setExternalJobAnalysis(null);
                         setExternalAgentStatus("");
                         setExternalExecutionId(null);
                         setExternalJobReviewConfirmed(false);
                         setExternalContacts([]);
+                        setExternalReviewActionMessage("");
+                        setExternalReviewActionError("");
                       }}
                       placeholder="Paste the job description here if the link does not show the posting."
                     />
                     {externalAgentError && <p className="agent-error light-error" role="alert">{externalAgentError}</p>}
-                    {externalAgentStatus && (
+                    {(externalAgentStatus || externalAgentPending || externalAgentError) && (
                       <div className="external-agent-status" role="status">
-                        <span className="agent-status-dot" />
+                        <span className={`agent-status-dot${externalAgentPending ? " is-active" : ""}`} />
                         <div>
                           <strong>
-                            {externalAgentPending
-                              ? externalJobReviewConfirmed ? "Discovering contacts" : "Gemini is analyzing the posting"
-                              : externalContacts.length ? "Contact discovery complete" : externalJobReviewConfirmed ? "Job details confirmed" : "Gemini analysis complete"}
+                            {externalAgentError
+                              ? "Agent needs attention"
+                              : externalAgentPending
+                                ? "Agent is running"
+                                : externalContacts.length
+                                  ? "Contact shortlist ready"
+                                  : externalJobReviewConfirmed
+                                    ? "Job details confirmed"
+                                    : "Job analysis ready"}
                           </strong>
-                          <span>{externalAgentStatus}</span>
-                          <div className="external-agent-progress">
-                            <span className="complete">URL validated</span>
-                            <span className={externalJobAnalysis ? "complete" : ""}>Job details analyzed</span>
-                            <span className={externalContacts.length ? "complete" : ""}>Contacts shortlisted</span>
-                          </div>
+                          <span>{externalAgentStatus || (externalAgentError ? "Resolve the issue shown above, then retry the current step." : "Review the extracted job details to continue.")}</span>
+                          <AgentWorkflowSteps steps={agentWorkflowSteps} />
+                          {externalProgressError && <span className="agent-progress-error" role="alert">{externalProgressError}</span>}
                         </div>
                       </div>
                     )}
                     {externalJobAnalysis && (
-                      <section className="job-analysis-result" aria-label="Gemini job analysis">
+                      <section className="job-analysis-result" aria-label="Job analysis">
                         <div className="job-analysis-heading">
                           <div>
                             <span>Review extracted job details</span>
@@ -2875,6 +4117,12 @@ function Dashboard({ userId }: { userId: string }) {
                                 ? "Retry contact discovery"
                                 : "Confirm details & find contacts"}
                         </button>
+                        {externalReviewActionMessage && (
+                          <p className="job-review-feedback" role="status">{externalReviewActionMessage}</p>
+                        )}
+                        {externalReviewActionError && (
+                          <p className="job-review-feedback error" role="alert">{externalReviewActionError}</p>
+                        )}
                         <p className="job-review-note">Confirming saves the job and searches Hunter’s database for relevant employees. No email or LinkedIn message is sent without your approval.</p>
                         {externalContacts.length > 0 && (
                           <section className="agent-contact-results" aria-label="Discovered contacts">
@@ -2904,6 +4152,23 @@ function Dashboard({ userId }: { userId: string }) {
                                     <span>Confidence {contact.email_confidence}%</span>
                                   </p>
                                   <div className="agent-contact-actions">
+                                    <button
+                                      type="button"
+                                      className="secondary-button"
+                                      disabled={contact.email_status !== "valid"}
+                                      onClick={() => openContactTemplate(contact, "Gmail")}
+                                    >
+                                      Use email template
+                                    </button>
+                                    {contact.linkedin_url && (
+                                      <button
+                                        type="button"
+                                        className="secondary-button"
+                                        onClick={() => openContactTemplate(contact, "LinkedIn")}
+                                      >
+                                        Use LinkedIn template
+                                      </button>
+                                    )}
                                     {contact.linkedin_url && (
                                       <a href={contact.linkedin_url} target="_blank" rel="noreferrer">
                                         Open LinkedIn profile
@@ -2917,7 +4182,7 @@ function Dashboard({ userId }: { userId: string }) {
                                 </article>
                               );
                             })}
-                            <p className="job-review-note">Email sending is unavailable until Gmail OAuth is connected. LinkedIn messages must be sent by you from LinkedIn; this app will not automate LinkedIn actions.</p>
+                            <p className="job-review-note">Email opens as a draft in your mail app. LinkedIn messages are copied for you to send manually; this app does not automate either channel.</p>
                           </section>
                         )}
                       </section>
@@ -2955,9 +4220,14 @@ function Dashboard({ userId }: { userId: string }) {
                                   type="button"
                                   className="secondary-button"
                                   onClick={() => {
+                                    const progressStages: Record<string, string> = {};
+                                    run.stages.forEach((stage) => {
+                                      progressStages[stage.stage_key] = stage.status;
+                                    });
                                     setExternalExecutionId(run.id);
                                     setSelectedPlatform(run.source_platform);
                                     setExternalJobUrl(run.submitted_url);
+                                    setExternalJobDescription("");
                                     setExternalJobAnalysis({
                                       title: run.job?.title ?? null,
                                       company: run.job?.company ?? null,
@@ -2968,6 +4238,15 @@ function Dashboard({ userId }: { userId: string }) {
                                       summary: run.job?.summary ?? "",
                                       requiredSkills: run.job?.required_skills ?? [],
                                     });
+                                    setExternalProgressStages(progressStages);
+                                    setExternalProgressError("");
+                                    setOutreachHandoffPrepared(progressStages.referral_preparation_completed === "completed");
+                                    setOutreachTemplateContext(null);
+                                    setExternalJobReviewConfirmed(false);
+                                    setExternalContacts([]);
+                                    setExternalAgentPending(false);
+                                    setExternalReviewActionMessage("");
+                                    setExternalReviewActionError("");
                                     setExternalAgentStatus("Review the saved details and confirm them to complete this stage.");
                                     setExternalAgentError("");
                                   }}
@@ -3105,7 +4384,7 @@ function Dashboard({ userId }: { userId: string }) {
 export default function Home() {
   return (
     <AuthGate>
-      {(userId) => <Dashboard userId={userId} />}
+      {(userId, userEmail) => <Dashboard userId={userId} userEmail={userEmail} />}
     </AuthGate>
   );
 }

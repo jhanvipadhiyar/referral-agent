@@ -15,7 +15,7 @@ function scopeLegacyPreferences(userId: string) {
   }
 }
 
-export function AuthGate({ children }: { children: (userId: string) => ReactNode }) {
+export function AuthGate({ children }: { children: (userId: string, userEmail: string) => ReactNode }) {
   const [supabase] = useState(() => createSupabaseBrowserClient());
   const [session, setSession] = useState<Session | null>(null);
   const [mode, setMode] = useState<"signIn" | "signUp">("signIn");
@@ -69,19 +69,47 @@ export function AuthGate({ children }: { children: (userId: string) => ReactNode
     setError("");
     setNotice("");
 
-    const result =
-      mode === "signIn"
-        ? await supabase.auth.signInWithPassword({ email, password })
-        : await supabase.auth.signUp({ email, password });
+    try {
+      const result =
+        mode === "signIn"
+          ? await supabase.auth.signInWithPassword({ email, password })
+          : await supabase.auth.signUp({ email, password });
 
-    setPending(false);
-    if (result.error) {
-      setError(result.error.message);
-      return;
-    }
+      if (result.error) {
+        setError(result.error.message);
+        return;
+      }
 
-    if (mode === "signUp" && !result.data.session) {
-      setNotice("Check your email to confirm your account, then sign in.");
+      if (result.data.session) {
+        try {
+          scopeLegacyPreferences(result.data.session.user.id);
+        } catch {
+          setError("Saved local preferences could not be moved into your account. Re-save them from your profile.");
+        }
+        setSession(result.data.session);
+        return;
+      }
+
+      if (mode === "signUp") {
+        const signInResult = await supabase.auth.signInWithPassword({ email, password });
+        if (signInResult.data.session) {
+          try {
+            scopeLegacyPreferences(signInResult.data.session.user.id);
+          } catch {
+            setError("Saved local preferences could not be moved into your account. Re-save them from your profile.");
+          }
+          setSession(signInResult.data.session);
+          return;
+        }
+
+        setError(
+          "Account was created, but Supabase still requires email confirmation before sign-in. Turn off 'Confirm email' in Supabase Dashboard → Authentication → Providers → Email, confirm or delete the unconfirmed user, and try again.",
+        );
+      }
+    } catch (submitError) {
+      setError(submitError instanceof Error ? submitError.message : "Authentication request failed.");
+    } finally {
+      setPending(false);
     }
   };
 
@@ -125,7 +153,7 @@ export function AuthGate({ children }: { children: (userId: string) => ReactNode
           </button>
         </div>
         {error && <p className="auth-session-error" role="alert">{error}</p>}
-        {children(session.user.id)}
+        {children(session.user.id, session.user.email ?? "")}
       </div>
     );
   }

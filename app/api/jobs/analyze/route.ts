@@ -2,7 +2,7 @@ import { getAuthenticatedSupabase } from "@/lib/supabase/server";
 import { getGeminiErrorMessage } from "@/lib/gemini-error";
 import { requestGeminiInteraction } from "@/lib/gemini-request";
 
-type JobPlatform = "LinkedIn" | "Naukri" | "Indeed";
+type JobPlatform = "LinkedIn" | "Naukri" | "Indeed" | "Himalayas";
 
 type JobAnalysis = {
   title: string | null;
@@ -34,13 +34,14 @@ const platformDomains: Record<JobPlatform, string> = {
   LinkedIn: "linkedin.com",
   Naukri: "naukri.com",
   Indeed: "indeed.com",
+  Himalayas: "himalayas.app",
 };
 
 const maxPageBytes = 1_000_000;
 const maxDescriptionLength = 12_000;
 
 function isJobPlatform(value: unknown): value is JobPlatform {
-  return value === "LinkedIn" || value === "Naukri" || value === "Indeed";
+  return value === "LinkedIn" || value === "Naukri" || value === "Indeed" || value === "Himalayas";
 }
 
 function parseJobUrl(rawUrl: string, platform: JobPlatform): URL | null {
@@ -48,7 +49,9 @@ function parseJobUrl(rawUrl: string, platform: JobPlatform): URL | null {
     const url = new URL(rawUrl);
     const domain = platformDomains[platform];
     const path = url.pathname.toLowerCase();
-    const validPath = platform === "LinkedIn" ? path.includes("/jobs/") : path.includes("job");
+    const validPath = platform === "LinkedIn" || platform === "Himalayas"
+      ? path.includes("/jobs/")
+      : path.includes("job");
 
     if (
       url.protocol !== "https:" ||
@@ -65,6 +68,19 @@ function parseJobUrl(rawUrl: string, platform: JobPlatform): URL | null {
   } catch {
     return null;
   }
+}
+
+function canonicalizeJobUrl(url: URL) {
+  const canonicalUrl = new URL(url.toString());
+  canonicalUrl.hash = "";
+  canonicalUrl.pathname = canonicalUrl.pathname.replace(/\/+$/, "") || "/";
+  for (const key of Array.from(canonicalUrl.searchParams.keys())) {
+    if (/^utm_/i.test(key) || /^(trk|ref|referrer|lipi|trackingid)$/i.test(key)) {
+      canonicalUrl.searchParams.delete(key);
+    }
+  }
+  canonicalUrl.searchParams.sort();
+  return canonicalUrl;
 }
 
 function readAttribute(tag: string, name: string) {
@@ -281,10 +297,11 @@ export async function POST(request: Request) {
     return Response.json({ error: "Submit a supported job URL and platform." }, { status: 400 });
   }
 
-  const jobUrl = parseJobUrl(body.url, body.platform);
-  if (!jobUrl) {
+  const parsedJobUrl = parseJobUrl(body.url, body.platform);
+  if (!parsedJobUrl) {
     return Response.json({ error: `Enter a valid HTTPS ${body.platform} job URL.` }, { status: 400 });
   }
+  const jobUrl = canonicalizeJobUrl(parsedJobUrl);
 
   if (body.description !== undefined && typeof body.description !== "string") {
     return Response.json({ error: "Job description must be text." }, { status: 400 });
@@ -303,6 +320,88 @@ export async function POST(request: Request) {
     return Response.json({ error: auth.error }, { status: auth.status, headers: { "Cache-Control": "no-store" } });
   }
   const { supabase, user } = auth;
+
+  const existingJobResult = await supabase
+    .from("agent_jobs")
+    .select("id,source_platform,source_url,title,company,location,employment_type,experience,description,summary,required_skills")
+    .eq("user_id", user.id)
+    .eq("source_url", jobUrl.toString())
+    .maybeSingle();
+
+  if (existingJobResult.error) {
+    console.error("Could not check for an existing analyzed job.", existingJobResult.error.message);
+    return Response.json(
+      { error: "Existing job analysis could not be checked. Verify the agent_jobs Supabase migration." },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  let existingJob = existingJobResult.data;
+  if (!existingJob && parsedJobUrl.toString() !== jobUrl.toString()) {
+    const legacyJobResult = await supabase
+      .from("agent_jobs")
+      .select("id,source_platform,source_url,title,company,location,employment_type,experience,description,summary,required_skills")
+      .eq("user_id", user.id)
+      .eq("source_url", parsedJobUrl.toString())
+      .maybeSingle();
+
+    if (legacyJobResult.error) {
+      console.error("Could not check legacy job URL for an existing analysis.", legacyJobResult.error.message);
+      return Response.json(
+        { error: "Existing job analysis could not be checked. Verify the agent_jobs Supabase migration." },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    existingJob = legacyJobResult.data;
+  }
+
+  if (existingJob) {
+    const { data: existingExecution, error: existingExecutionError } = await supabase
+      .from("agent_executions")
+      .select("id,status")
+      .eq("user_id", user.id)
+      .eq("job_id", existingJob.id)
+      .order("started_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (existingExecutionError) {
+      console.error("Could not load execution for existing job.", existingExecutionError.message);
+      return Response.json(
+        { error: "The saved job exists, but its agent execution could not be loaded." },
+        { status: 503, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    if (!existingExecution) {
+      return Response.json(
+        { error: "The saved job has no linked execution record. It was not analyzed again to avoid creating a duplicate." },
+        { status: 409, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
+    const existingSkills = Array.isArray(existingJob.required_skills)
+      ? existingJob.required_skills.filter((skill): skill is string => typeof skill === "string")
+      : [];
+    return Response.json(
+      {
+        executionId: existingExecution.id,
+        analysis: {
+          title: existingJob.title,
+          company: existingJob.company,
+          location: existingJob.location,
+          employmentType: existingJob.employment_type,
+          experience: existingJob.experience,
+          description: existingJob.description,
+          requiredSkills: existingSkills,
+          summary: existingJob.summary,
+        },
+        status: existingExecution.status,
+        reused: true,
+      },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
   const startedAt = new Date().toISOString();
   const { data: execution, error: executionInsertError } = await supabase
     .from("agent_executions")
@@ -317,9 +416,14 @@ export async function POST(request: Request) {
     .single();
 
   if (executionInsertError || !execution) {
-    console.error("Could not create agent execution.", executionInsertError?.message);
+    console.error("Could not create agent execution.", executionInsertError?.code, executionInsertError?.message);
+    const executionSaveError = executionInsertError?.code === "23514" && body.platform === "Himalayas"
+      ? "Supabase is missing support for Himalayas agent runs. In the Supabase SQL Editor, run supabase/migrations/20261208000000_himalayas_agent_platform.sql after the agent and referral outreach migrations, then retry."
+      : executionInsertError?.code === "42P01" || executionInsertError?.code === "PGRST205"
+        ? "Supabase agent tables are missing. Run the required agent and referral outreach migrations, then retry."
+        : "The agent run could not be saved. Check the Supabase migration and try again.";
     return Response.json(
-      { error: "The agent run could not be saved. Check the Supabase migration and try again." },
+      { error: executionSaveError },
       { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }

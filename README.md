@@ -29,14 +29,16 @@ The agent execution flow uses Supabase Auth and per-user row-level security. No 
 3. Use `.env.example` as a reference and add `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the project's Connect/API settings to your existing `.env.local`. Do not overwrite that file; keep your existing `GEMINI_API_KEY`.
 4. Ensure Email/password sign-in is enabled in Supabase Auth, then restart the Next.js dev server and create an account in HAPPY Agent.
 
-The job analysis flow extracts job details from LinkedIn, Naukri, or Indeed, saves the job and its execution stages to the signed-in user's account, and waits for the user to review and confirm the details. After confirmation, the app can search Hunter for relevant public professional contacts and verified emails (up to 10 per job). Hunter's free plan currently advertises 50 monthly credits; availability and coverage depend on the account and Hunter's data.
+The job analysis flow extracts job details from LinkedIn, Naukri, Indeed, or Himalayas, saves the job and its execution stages to the signed-in user's account, and waits for the user to review and confirm the details. Apply actions from the Overview and Jobs marketplace run this same workflow using the trusted Himalayas listing URL and its available description, rather than opening the employer's external application URL. Re-submitting the same canonical job URL reuses the saved analysis and execution instead of creating another run. After confirmation, the app can search Hunter for a relevance-filtered shortlist of public professional contacts (up to 10 per job). Hunter's free plan currently advertises 50 monthly credits; availability and coverage depend on the account and Hunter's data.
+
+The Run Agent view displays analysis, review, contact discovery, ranking, and saved-shortlist stages from the agent execution. It refreshes persisted contact stages while Hunter is running; outreach-template and handoff stages complete only after the user opens a personalized template and starts the manual handoff.
 
 1. Sign up for a Hunter account and create an API key from its dashboard.
 2. Add `HUNTER_API_KEY` to `.env.local` without sharing it in chat or committing it.
-3. Run `supabase/migrations/20261207010000_referral_outreach.sql` in the Supabase SQL Editor.
+3. Run `supabase/migrations/20261207010000_referral_outreach.sql`, then `supabase/migrations/20261208000000_himalayas_agent_platform.sql`, in the Supabase SQL Editor.
 4. Restart the app. In **Jobs → Run Agent**, analyze a listing, review the extracted details, and click **Confirm details & find contacts**.
 
-Contacts are ranked from their listed role, department, seniority, LinkedIn profile presence, and Hunter's email confidence. Only Hunter records marked `valid` should be considered eligible for email outreach. The current milestone prepares a LinkedIn message and opens the person's profile for user-assisted outreach; it does not automate LinkedIn actions. Gmail OAuth sending and replies are not connected yet, so the app does not send emails.
+Contacts are ranked using their job-title and skill fit, recruiting or leadership role, company-domain match, LinkedIn profile presence, and Hunter's email verification and confidence. The **Use email template** and **Use LinkedIn template** actions open the existing Message Templates settings with a contact- and job-personalized preview. Email outreach opens a draft in the user's mail app and requires manual review and sending. LinkedIn outreach opens the person's profile and copies the personalized message for the user; it does not automate LinkedIn actions. Gmail OAuth sending and replies are not connected.
 
 ## LinkedIn link-only job analysis
 
