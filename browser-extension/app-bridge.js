@@ -37,16 +37,26 @@ window.addEventListener("message", (event) => {
 });
 
 chrome.runtime.onMessage.addListener((message) => {
-  if (message?.type !== "LINKEDIN_JOB_RESULT") return;
-
-  window.postMessage(
-    {
-      source: "happy-agent-extension",
-      type: "linkedin-job-result",
-      requestId: message.requestId,
-      description: message.description,
-      error: message.error,
-    },
-    window.location.origin,
-  );
+  if (message?.type === "LINKEDIN_JOB_RESULT") {
+    window.postMessage(
+      {
+        source: "happy-agent-extension",
+        type: "linkedin-job-result",
+        requestId: message.requestId,
+        description: message.description,
+        error: message.error,
+      },
+      window.location.origin,
+    );
+  } else if (message?.type === "PAGE_CAPTURED") {
+    window.postMessage(
+      {
+        source: "happy-agent-extension",
+        type: "page-captured",
+        url: message.url,
+        description: message.description,
+      },
+      window.location.origin,
+    );
+  }
 });
